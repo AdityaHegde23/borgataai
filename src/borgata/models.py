@@ -11,6 +11,19 @@ from typing import Any, Literal
 CrewName = Literal["local", "claude"]
 Priority = Literal["P1", "P2", "P3", "P4"]
 RacketStatus = Literal["active", "paused", "sitdown", "archived"]
+JobStatus = Literal[
+    "backlog",
+    "ready",
+    "in_progress",
+    "vetting",
+    "in_review",
+    "done",
+    "blocked",
+    "sitdown",
+    "failed",
+    "cancelled",
+]
+HitStatus = Literal["queued", "running", "succeeded", "failed", "timeout", "killed"]
 
 
 @dataclass(frozen=True)
@@ -64,6 +77,30 @@ class Job:
     racket_id: str
     title: str
     description: str | None = None
+    source: str = "don"
+    status: JobStatus = "backlog"
     priority: int = 3
     critical: bool = False
     attempts: int = 0
+    crew_used: CrewName | None = None
+    branch: str | None = None
+    pr_url: str | None = None
+    created_at: str = ""
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> Job:
+        return cls(
+            id=row["id"],
+            racket_id=row["racket_id"],
+            title=row["title"],
+            description=row["description"],
+            source=row["source"],
+            status=row["status"],
+            priority=row["priority"],
+            critical=bool(row["critical"]),
+            attempts=row["attempts"],
+            crew_used=row["crew_used"],
+            branch=row["branch"],
+            pr_url=row["pr_url"],
+            created_at=row["created_at"],
+        )
