@@ -1,0 +1,1 @@
+- [uv needs --system-certs](uv-system-certs.md) — PyPI TLS fails without it on this machine

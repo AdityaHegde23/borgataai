@@ -1,0 +1,82 @@
+# CLAUDE.md — Borgata
+
+Borgata is a local multi-agent orchestration system run like a crime family: an **Underboss** (deterministic engine + an agent with its own dossier), one agentic **Consigliere** per **racket** (managed project), and **Capos** (Claude Code headless hits) on the local crew (`qwen3.8:27b`) or the Claude crew (`claude_model`, default Opus). **The full spec is `docs/PROJECT.md`**; its glossary (§20) maps every family term to its plain meaning. Read the relevant section before any architectural change, and update it in the same change when a decision moves.
+
+Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. an ADF + dacpac repo) appear only as labelled examples in docs and as plugins in code, never as assumptions in the core.
+
+## Current phase
+
+Phase 0 — Foundation (see `docs/PROJECT.md` §17). Don't build ahead of the current phase.
+
+## Hard rules
+
+- `src/borgata/underboss/engine/` and `src/borgata/lookout.py` must never import LLM libraries (langchain, langgraph, ollama, anthropic). A test enforces this; keep it passing.
+- P1 decisions are rule-based code in the engine. The Underboss agent may only word the message, and a template covers it if the model is slow or down.
+- The Underboss agent and the Consiglieres are agents, but their guards are code: vetting, crew floor, sit-down triggers, budgets and caps are enforced inside their tools, never by prompt.
+- Rackets are isolated: no code path may read one racket's dossier, context or turf while working on another. Consigliere tools are bound to one racket at construction and take no `racket_id`. Only the Underboss reads across rackets, and only kick-ups and the Books' state; it acts downward through ledgered orders, never by reading racket internals.
+- The Underboss never reads sit-down details, only `sitdown_required` and urgency.
+- No autonomous merge or deploy. Agents push job branches and open PRs only.
+- Never use `--dangerously-skip-permissions` in Capo launches.
+- Each crew plugin builds its hit's environment explicitly from an allowlist; local-crew `ANTHROPIC_*` variables must never leak into Claude-crew hits.
+- No secrets in code, config, manifests, dossiers, contracts, kick-ups or logs. Use the macOS Keychain via `keyring`. Omertà (secret scan) runs on every diff.
+- Newly recruited rackets are always registered with `blessed = 0`.
+
+## Modularity
+
+- The core (`underboss`, `consigliere`, `capo`, `vetting`, `books`) depends only on `plugins/protocols.py` and the registry, never on concrete modules in `trades/`, `crews/`, `fronts/` or `wire/`. A test enforces this.
+- A new stack means a new **trade** plugin plus a manifest, not core changes. Trades may only add restrictions, never remove family-wide ones.
+
+## Conventions
+
+- Python 3.12+, managed with `uv`. Type hints everywhere; `pyright` clean.
+- `ruff` for lint and format. Small modules, small functions.
+- Family names everywhere, including DB tables (`rackets`, `jobs`, `hits`, `kickups`, `sitdowns`, `dossier`, `whispers`, `ledger`, `wires`, `family`). Use the glossary; don't invent new synonyms.
+- Plain SQL migrations in `migrations/NNN_name.sql`; never edit an applied migration.
+- SQLite in WAL mode; all timestamps ISO-8601 UTC.
+- Every state change writes a `ledger` row. Every Consigliere tool call too.
+- LLM calls use small prompts from `config/*/prompts/` with pydantic-validated outputs or tool calls, one retry, then a deterministic fallback.
+- Structured logging with `structlog` (JSON).
+
+## Commands
+
+```bash
+uv sync                          # install
+uv run pytest                    # tests
+uv run ruff check . && uv run ruff format --check .
+uv run pyright
+uv run borgata db migrate        # apply migrations
+uv run borgata recruit           # register rackets under RACKETS_ROOT (unblessed)
+uv run borgata bless <racket>    # enable a racket
+uv run borgata roll-call         # list rackets, jobs and hits
+uv run borgata lay-low [--now]   # global pause (--now kills running hits)
+```
+
+## Testing
+
+- Unit tests for every rule in `underboss/engine/rules.py`, `underboss/engine/p1.py`, `underboss/agent/guards.py` and `consigliere/guards.py`.
+- Concurrency test for atomic job checkout.
+- Agent tests (Underboss and Consigliere) use a scripted fake model that emits canned tool calls, including invalid ones, to exercise guards and the deterministic fallback.
+- Integration tests use a throwaway git repo fixture and a fake `claude` binary that returns canned JSON; never call real models in the default test suite. Mark real-model tests `@pytest.mark.live`.
+
+## Dev workflow (building Borgata itself)
+
+Hybrid, and a small version of Borgata's own model:
+
+- **Claude (opus) plans and reviews.** It reads the spec, splits work into small jobs, writes each job's prompt, and reviews every diff before it lands. Architecture, security, isolation, guards, P1 rules and the engine stay with Claude.Use opus (`/model opus`) for this repo.
+- **Qwen does UI and small jobs.** Templates/HTMX for the Books, CLI plumbing, boilerplate, test scaffolding, single-module changes with a clear spec. Delegate with:
+
+  ```bash
+  scripts/qwen-capo.sh <job-slug> "<prompt>"     # or @path/to/prompt.md
+  ```
+
+  It runs `qwen3.8:27b` through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
+- **Nothing from Qwen merges without review.** Claude reviews the job branch (`git log -p main..agent/<slug>`), runs tests, ruff and pyright, and fixes or re-delegates. Merging is Don's call.
+- Qwen prompts must be self-contained: name the files, the spec section, the acceptance check, and what not to touch.
+
+## Claude Code memory
+
+Auto-memory for this repo lives in `.claude/memory/` (set by `autoMemoryDirectory` in `.claude/settings.local.json`). Same rule as everywhere: no secrets in it.
+
+## When unsure
+
+Ask Don rather than guessing on anything touching security, isolation, branch permissions, Consigliere guards, or the P1 rules.

@@ -1,0 +1,16 @@
+# Claude Code
+.claude/settings.local.json
+
+# Local env (never commit)
+.envrc
+.env
+
+# Borgata runtime data
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
