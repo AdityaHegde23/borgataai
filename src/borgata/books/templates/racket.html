@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}{{ racket.name }}{% endblock %}
+{% block content %}
+<div class="racket-head">
+  <h1>{{ racket.name }} <span class="muted small mono">{{ racket.id }}</span></h1>
+  <span class="pri pri-{{ racket.priority }}">{{ racket.priority }}</span>
+  <span class="badge st-{{ racket.status }}">{{ racket.status }}</span>
+  {% if racket.blessed %}<span class="badge ok">blessed</span>{% else %}<span class="badge">unblessed</span>{% endif %}
+  <span class="badge">{{ racket.trade }}</span>
+  <span class="badge">{{ racket.front }}</span>
+  <span class="spacer"></span>
+  {% if racket.status == "active" %}
+    <form method="post" action="/r/{{ racket.id }}/pause"><button>Pause</button></form>
+  {% elif racket.status == "paused" %}
+    <form method="post" action="/r/{{ racket.id }}/resume"><button class="primary">Resume</button></form>
+  {% endif %}
+</div>
+{% if racket.description %}<p class="muted">{{ racket.description }}</p>{% endif %}
+
+<div class="racket-grid">
+  <div class="main-col">
+    {% if sitdowns %}
+    <section class="panel sitdowns" id="sitdowns">
+      <h2>Sit-downs <span class="count">{{ sitdowns | length }}</span></h2>
+      {% for s in sitdowns %}
+        <div class="sitdown u-{{ s.urgency }}">
+          <p class="question">{{ s.question }}</p>
+          <p class="muted small">{{ s.urgency }} · {{ s.created_at | ts }}{% if s.job_id %} · job <span class="mono">{{ s.job_id }}</span>{% endif %}</p>
+          {% if s.context %}<div class="context">{{ s.context }}</div>{% endif %}
+          <form method="post" action="/r/{{ racket.id }}/sitdowns/{{ s.id }}/answer">
+            {% if s.options %}
+              <div class="options">
+                {% for o in s.options %}
+                  <button type="button" class="option"
+                          onclick="this.form.answer.value = this.dataset.v" data-v="{{ o }}">{{ o }}</button>
+                {% endfor %}
+              </div>
+            {% endif %}
+            <textarea name="answer" rows="3" required placeholder="Your answer"></textarea>
+            <button class="primary">Answer</button>
+          </form>
+        </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    <section class="panel">
+      <h2>Add job</h2>
+      <form method="post" action="/r/{{ racket.id }}/jobs" class="add-job">
+        <input name="title" required maxlength="200" placeholder="Title">
+        <textarea name="description" rows="3" placeholder="What needs doing, in detail"></textarea>
+        <div class="row">
+          <label>Priority
+            <select name="priority">
+              {% for p in range(1, 6) %}<option value="{{ p }}"{% if p == 3 %} selected{% endif %}>{{ p }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="critical"> Critical (Claude crew)</label>
+          <span class="spacer"></span>
+          <button class="primary">Add job</button>
+        </div>
+      </form>
+    </section>
+
+    {% include "_racket_live.html" %}
+  </div>
+
+  <aside class="side-col">
+    <section class="panel">
+      <h2>Flags</h2>
+      <form method="post" action="/r/{{ racket.id }}/flags" class="flags">
+        <label class="check"><input type="checkbox" name="blessed"{% if racket.blessed %} checked{% endif %}> Blessed</label>
+        <label>Priority
+          <select name="priority">
+            {% for p in ["P1", "P2", "P3", "P4"] %}<option{% if p == racket.priority %} selected{% endif %}>{{ p }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Crew
+          <select name="crew">
+            {% for c in ["local", "claude"] %}<option{% if c == racket.crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Consigliere crew
+          <select name="consigliere_crew">
+            {% for c in ["local", "claude"] %}<option{% if c == racket.consigliere_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="allow_escalation"{% if racket.allow_escalation %} checked{% endif %}> Allow escalation</label>
+        <label>Deadline <input type="date" name="deadline" value="{{ racket.deadline or '' }}"></label>
+        <label>Associates <input name="associates" value="{{ racket.associates | join(', ') }}" placeholder="comma, separated"></label>
+        <button class="primary">Save flags</button>
+      </form>
+    </section>
+
+    <section class="panel paths">
+      <h2>Paths</h2>
+      <dl>
+        <dt>Racket</dt><dd><a class="mono" href="{{ links.racket }}">{{ racket.racket_path }}</a></dd>
+        <dt>Dossier</dt><dd><a class="mono" href="{{ links.dossier }}">{{ racket.dossier_path }}</a></dd>
+        <dt>Context</dt><dd class="mono">{{ racket.context_path }}</dd>
+        <dt>Rules</dt><dd class="mono">{{ racket.rules_path }}</dd>
+      </dl>
+      <p class="muted small">Last progress {{ meta.last_progress_at | ts }} · enlisted {{ meta.created_at | ts }}</p>
+    </section>
+
+    <section class="panel dossier" id="dossier">
+      <h2>Dossier</h2>
+      <h3>raw/</h3>
+      <form method="post" action="/r/{{ racket.id }}/raw" enctype="multipart/form-data" class="upload">
+        <input type="file" name="files" multiple required>
+        <button>Upload</button>
+        <p class="muted small">Up to {{ upload_max_mb }} MB each. Existing files are never overwritten.</p>
+      </form>
+      <ul class="files">
+        {% for f in raw_files %}<li><span class="mono">{{ f.name }}</span> <span class="muted small">{{ f.size | bytes }}</span></li>
+        {% else %}<li class="muted small">No files yet.</li>{% endfor %}
+      </ul>
+      <h3>wiki/</h3>
+      <ul class="files">
+        {% for p in pages %}<li><a href="/r/{{ racket.id }}/wiki/{{ p }}">{{ p }}</a></li>
+        {% else %}<li class="muted small">No pages yet.</li>{% endfor %}
+      </ul>
+      {% if lint is not none %}
+        <h3>Last lint</h3>
+        {% if lint %}
+          <ul class="lint">
+            {% for item in lint %}
+              <li>{% if item is mapping %}{% for k, v in item.items() %}<span class="muted">{{ k }}:</span> {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}{{ item }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+        {% else %}<p class="muted small">No findings.</p>{% endif %}
+      {% endif %}
+    </section>
+  </aside>
+</div>
+{% endblock %}

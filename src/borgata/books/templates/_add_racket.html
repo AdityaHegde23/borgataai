@@ -1,0 +1,40 @@
+<section class="panel add-racket" id="add-racket">
+  <form method="post" action="/rackets/survey" class="pathbox">
+    <label for="path"><strong>Add racket</strong></label>
+    <input id="path" name="path" type="text" required placeholder="/path/to/repo (git root)"
+           value="{{ add_path or '' }}" autocomplete="off">
+    <button>Survey</button>
+  </form>
+  {% if add_problems %}
+    <ul class="problems">
+      {% for p in add_problems %}<li>{{ p }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if draft %}
+    <form method="post" action="/rackets/enlist" class="draft">
+      <input type="hidden" name="racket_path" value="{{ draft.racket_path }}">
+      <p class="muted small">
+        {{ draft.racket_path }}{% if draft.from_manifest %} · from its .borgata/racket.yaml{% endif %}
+        · enlisted unblessed
+      </p>
+      {% for note in draft.notes %}<p class="note">{{ note }}</p>{% endfor %}
+      <div class="grid">
+        <label>Id <input name="id" value="{{ draft.id }}" required pattern="[a-z0-9][a-z0-9\-]{0,63}"></label>
+        <label>Name <input name="name" value="{{ draft.name }}" required></label>
+        <label>Trade
+          <select name="trade">
+            {% for t in trades %}<option{% if t == draft.trade %} selected{% endif %}>{{ t }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Front
+          <select name="front" required>
+            {% if not draft.front %}<option value="" selected disabled>pick one</option>{% endif %}
+            {% for f in fronts %}<option{% if f == draft.front %} selected{% endif %}>{{ f }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Base branch <input name="base_branch" value="{{ draft.base_branch }}" required></label>
+      </div>
+      <button class="primary">Enlist</button>
+    </form>
+  {% endif %}
+</section>

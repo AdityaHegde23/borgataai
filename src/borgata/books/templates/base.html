@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}The Books{% endblock %} · Borgata</title>
+  <link rel="stylesheet" href="/static/books.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
+  <script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js" defer></script>
+</head>
+<body hx-ext="sse" sse-connect="/events">
+  <header class="topbar">
+    <a class="brand" href="/">Borgata <span>· the Books</span></a>
+    <nav>
+      <a href="/"{% if request.url.path == "/" %} class="on"{% endif %}>Board</a>
+      <a href="/hits"{% if request.url.path == "/hits" %} class="on"{% endif %}>Hits</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
