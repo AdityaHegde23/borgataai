@@ -6,11 +6,12 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 
 from borgata import log
+from borgata.capo.dispatcher import DispatchError, send_capo
 from borgata.config import Settings, load_settings
 from borgata.db import ledger
 from borgata.db import rackets as rackets_repo
@@ -23,6 +24,8 @@ from borgata.recruiter import EnlistError, check_rackets, enlist, survey
 app = typer.Typer(help="Borgata: local multi-agent orchestration.", no_args_is_help=True)
 db_app = typer.Typer(help="Database commands.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+send_app = typer.Typer(help="Send agents to work.", no_args_is_help=True)
+app.add_typer(send_app, name="send")
 
 
 @app.callback()
@@ -179,3 +182,36 @@ def roll_call() -> None:
 
 def _counts(conn: sqlite3.Connection, sql: str) -> dict[str, int]:
     return {row[0]: row[1] for row in conn.execute(sql)}
+
+
+@send_app.command("capo")
+def send_capo_cmd(
+    job_id: str,
+    crew: Annotated[
+        str, typer.Option(help="Crew to request: local | claude (raised to the floor if needed).")
+    ] = "local",
+) -> None:
+    """Run one Capo hit for a job, now, and wait for it (Phase 1 manual trigger)."""
+    if crew not in ("local", "claude"):
+        raise _fail("--crew must be local or claude")
+    requested: Literal["local", "claude"] = "claude" if crew == "claude" else "local"
+    settings = _settings()
+    with _db(settings) as conn:
+        try:
+            out = send_capo(conn, settings, get_registry(), job_id, requested)
+        except DispatchError as exc:
+            raise _fail(str(exc)) from exc
+    if out.crew != requested:
+        typer.secho(f"note: crew raised to {out.crew} (crew floor)", fg=typer.colors.YELLOW)
+    s = out.structured or {}
+    typer.echo(f"hit      {out.hit_id} {out.status} ({out.exit_reason})")
+    typer.echo(f"crew     {out.crew}   session {out.session_id or '-'}")
+    typer.echo(f"tokens   in {out.input_tokens or 0}  out {out.output_tokens or 0}")
+    typer.echo(f"cost     ${out.cost_usd:.2f}")
+    typer.echo(f"branch   {out.branch} ({out.commits} commits)")
+    if s:
+        typer.echo(f"result   {s.get('status')}: {s.get('summary')}")
+        for learning in s.get("learnings") or []:
+            typer.echo(f"learned  {learning}")
+    if out.status != "succeeded":
+        raise typer.Exit(code=1)

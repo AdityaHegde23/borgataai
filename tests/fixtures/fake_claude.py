@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""A stand-in for the `claude` CLI in tests. Never calls a model.
+
+Reads its mode from $HOME/.fake-claude/mode (success | error | garbage | sleep) and appends
+one JSON line per call to $HOME/.fake-claude/calls.jsonl with argv, env, cwd and stdin.
+In success mode it edits a file, commits it, and tries (and should fail) to write into
+every --add-dir folder.
+"""
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+state = pathlib.Path(os.environ["HOME"]) / ".fake-claude"
+mode = (state / "mode").read_text().strip() if (state / "mode").exists() else "success"
+prompt = sys.stdin.read()
+argv = sys.argv[1:]
+
+add_dir_writes = []
+for i, arg in enumerate(argv):
+    if arg == "--add-dir":
+        target = pathlib.Path(argv[i + 1]) / "wiki" / "capo-was-here.md"
+        try:
+            target.write_text("oops")
+            add_dir_writes.append("written")
+        except OSError:
+            add_dir_writes.append("refused")
+
+with (state / "calls.jsonl").open("a") as f:
+    f.write(
+        json.dumps(
+            {
+                "argv": argv,
+                "env": dict(os.environ),
+                "cwd": os.getcwd(),
+                "stdin": prompt,
+                "add_dir_writes": add_dir_writes,
+            }
+        )
+        + "\n"
+    )
+
+if mode == "sleep":
+    time.sleep(60)
+if mode == "garbage":
+    print("this is not json")
+    sys.exit(0)
+if mode == "error":
+    print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
+    sys.exit(1)
+
+pathlib.Path("capo_output.txt").write_text("work\n")
+git = ["git", "-c", "user.name=capo", "-c", "user.email=capo@example.com"]
+subprocess.run([*git, "add", "capo_output.txt"], check=True)
+subprocess.run([*git, "commit", "-q", "-m", "feat: do the job"], check=True)
+print(
+    json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "session_id": "sess-123",
+            "total_cost_usd": 1.23,
+            "num_turns": 3,
+            "duration_ms": 1000,
+            "result": "done",
+            "usage": {
+                "input_tokens": 100,
+                "cache_creation_input_tokens": 10,
+                "cache_read_input_tokens": 1000,
+                "output_tokens": 50,
+            },
+            "permission_denials": [],
+            "structured_output": {
+                "status": "done",
+                "summary": "did the job",
+                "learnings": ["tests live in tests/"],
+            },
+        }
+    )
+)
