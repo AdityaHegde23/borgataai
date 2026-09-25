@@ -1,6 +1,6 @@
 # Borgata — Local Multi-Agent Orchestration System
 
-> **Status:** Design draft, build starting at Phase 0.
+> **Status:** Phases 0–8 built (2026-09-25) and waiting for Don's review as stacked PRs #30 → #36 → #41 → #42 → #43 → #44 → #45 → #46 → Phase 8. Decisions taken without Don: `docs/DECISIONS.md`.
 > **Owner:** Don.
 > **This file is the source of truth** for architecture and decisions. `CLAUDE.md` holds the short working rules and points here. When a decision changes, update this file in the same change.
 >

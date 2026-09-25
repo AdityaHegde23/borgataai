@@ -6,7 +6,7 @@ Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. an ADF + 
 
 ## Current phase
 
-Phase 0 — Foundation (see `docs/PROJECT.md` §17). Don't build ahead of the current phase.
+All phases (0–8, `docs/PROJECT.md` §17) are built and in review as stacked PRs. New work: file an issue first, keep to the spec, record decisions in `docs/DECISIONS.md`.
 
 ## Hard rules
 
