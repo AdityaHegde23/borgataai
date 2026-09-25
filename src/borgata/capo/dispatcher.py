@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from borgata import bank
-from borgata.capo import contract, crew_floor, turf
+from borgata.capo import contract, crew_floor, escalation, turf
 from borgata.config import Settings
 from borgata.db import family, ledger, whispers
 from borgata.db import hits as hits_repo
@@ -49,6 +49,7 @@ ACTOR = "underboss"
 OUTPUT = "output.jsonl"
 BRIEF = "brief.md"  # the Consigliere's contract body, if it wrote one
 ALLOWED = "allowed_paths.json"
+RESUME = "resume_session"  # a Claude Code session id to continue on retry
 _RESULT_TEXT_CAP = 4000
 _INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
@@ -114,7 +115,14 @@ def enqueue_capo(
         if family.lying_low(conn):
             raise DispatchError("the family is lying low; no new hits")
         trade = cast(Trade, registry.get("trades", racket.trade))
-        minimum = crew_floor.floor(racket, job, trade)
+        floor_name, verdict = escalation.effective_floor(
+            conn, racket, job, trade, settings.limits.capo_retries_local
+        )
+        if verdict == "exhausted":
+            raise DispatchError(
+                f"job {job.id!r} has used up its attempts (local and Claude); Don decides next"
+            )
+        minimum = cast(CrewName, floor_name)
         crew_name = crew_floor.clamp(requested, minimum)
         if crew_name == "claude" and minimum == "local" and not bank.state(conn).open:
             crew_name = "local"  # Bank closed: optional Claude work runs locally (D-004)
@@ -132,6 +140,15 @@ def enqueue_capo(
             job_id=job.id,
             detail={"hit": hit_id, "requested": requested, "floor": minimum, "crew": crew_name},
         )
+        if verdict == "claude" and racket.priority != "P1" and not job.critical:
+            ledger.write(
+                conn,
+                actor,
+                "escalated",
+                racket_id=racket.id,
+                job_id=job.id,
+                detail={"hit": hit_id, "reason": "local attempts used up"},
+            )
     return Enqueued(hit_id, crew_name, minimum)
 
 
@@ -215,13 +232,24 @@ def finish_lost(
 
 
 def set_brief(
-    settings: Settings, hit_id: str, contract: str, allowed_paths: list[str] | None = None
+    settings: Settings,
+    hit_id: str,
+    contract: str,
+    allowed_paths: list[str] | None = None,
+    *,
+    resume_session: str | None = None,
 ) -> None:
-    """The Consigliere's contract body and allowed paths for a queued hit (§8.2.3)."""
+    """The Consigliere's contract body and allowed paths for a queued hit (§8.2.3).
+
+    With `resume_session`, the Capo continues that Claude Code session (`--resume`) and the
+    contract is the feedback for it (§8.3: retries keep their context).
+    """
     hit_dir = hit_dir_for(settings, hit_id)
     hit_dir.mkdir(parents=True, exist_ok=True)
     (hit_dir / BRIEF).write_text(contract)
     (hit_dir / ALLOWED).write_text(json.dumps(allowed_paths or []))
+    if resume_session:
+        (hit_dir / RESUME).write_text(resume_session)
 
 
 def allowed_paths_for(settings: Settings, hit_id: str) -> list[str]:
@@ -261,16 +289,20 @@ def _prepare(
     brief = hit_dir / BRIEF
     allowed = allowed_paths_for(settings, hit_dir.name)
     extra = ("Only change files under: " + ", ".join(allowed)) if allowed else ""
-    prompt = contract.render(
-        config / "contract.md",
-        racket,
-        job,
-        branch=t.branch,
-        base=t.base,
-        dossier=snapshot,
-        description=brief.read_text() if brief.is_file() else None,
-        extra=extra,
-    )
+    resume = (hit_dir / RESUME).read_text().strip() if (hit_dir / RESUME).is_file() else ""
+    if resume:  # the session already has the contract; send only the feedback
+        prompt = brief.read_text() if brief.is_file() else "Continue the job."
+    else:
+        prompt = contract.render(
+            config / "contract.md",
+            racket,
+            job,
+            branch=t.branch,
+            base=t.base,
+            dossier=snapshot,
+            description=brief.read_text() if brief.is_file() else None,
+            extra=extra,
+        )
     (hit_dir / "contract.md").write_text(prompt)
     mcp = hit_dir / "mcp.json"
     mcp.write_text(json.dumps({"mcpServers": {}}))  # associates arrive in Phase 7
@@ -300,6 +332,7 @@ def _prepare(
         "--disallowedTools",
         *deny,
         *crew.claude_args(budget),
+        *(["--resume", resume] if resume else []),
     ]
     assert "--dangerously-skip-permissions" not in cmd
     return cmd, prompt

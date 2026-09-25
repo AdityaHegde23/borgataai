@@ -31,7 +31,7 @@ from typing import cast
 import structlog
 
 from borgata import bank
-from borgata.capo import crew_floor
+from borgata.capo import escalation
 from borgata.capo.dispatcher import (
     OUTPUT,
     DispatchError,
@@ -450,8 +450,11 @@ class Engine:
         candidates = self._ready_candidates(conn, now)
         for racket, job in candidates:
             trade = cast(Trade, self.registry.get("trades", racket.trade))
-            floor = crew_floor.floor(racket, job, trade)
-            if not lanes.free(floor):
+            floor_name, verdict = escalation.effective_floor(
+                conn, racket, job, trade, self.settings.limits.capo_retries_local
+            )
+            floor = cast(CrewName, floor_name)
+            if verdict == "exhausted" or not lanes.free(floor):
                 continue
             try:
                 queued = enqueue_capo(
@@ -485,9 +488,12 @@ class Engine:
         state = bank.state(conn)
         for hit, racket, job in self._queued_in_order(conn, now):
             trade = cast(Trade, self.registry.get("trades", racket.trade))
+            floor_name, _ = escalation.effective_floor(
+                conn, racket, job, trade, self.settings.limits.capo_retries_local
+            )
             route = rules.route_queued(
                 crew=cast(CrewName, hit.crew),
-                floor=crew_floor.floor(racket, job, trade),
+                floor=cast(CrewName, floor_name),
                 priority=racket.priority,
                 allow_escalation=racket.allow_escalation,
                 bank=state,

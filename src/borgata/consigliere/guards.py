@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
+from typing import cast
 
-from borgata.capo import crew_floor
+from borgata.capo import crew_floor, escalation
 from borgata.consigliere.context import TickContext
 from borgata.db import jobs as jobs_repo
 from borgata.db import sitdowns as sitdowns_repo
@@ -46,16 +47,28 @@ def not_critical_change(job: Job) -> None:
 
 
 def crew_for_hit(ctx: TickContext, job: Job, requested: CrewName) -> tuple[CrewName, CrewName]:
-    """(crew, floor): the request is clamped up to the floor, never below (§10)."""
-    minimum = crew_floor.floor(ctx.racket, job, ctx.trade)
+    """(crew, floor): the request is clamped up to the floor — escalation included — never
+    below it (§10)."""
+    floor_name, _ = escalation.effective_floor(
+        ctx.conn, ctx.racket, job, ctx.trade, ctx.settings.limits.capo_retries_local
+    )
+    minimum = cast(CrewName, floor_name)
     return crew_floor.clamp(requested, minimum), minimum
 
 
-def attempts_left(job: Job) -> None:
-    if job.attempts >= MAX_ATTEMPTS:
+def attempts_left(ctx: TickContext, job: Job) -> None:
+    v = escalation.verdict(
+        escalation.attempts(ctx.conn, job.id),
+        ctx.racket,
+        escalation.retries_local(ctx.racket, ctx.settings.limits.capo_retries_local),
+    )
+    if v == "exhausted":
         raise GuardError(
-            f"job has had {job.attempts} attempts (cap {MAX_ATTEMPTS}); mark_blocked or ask Don"
+            "escalation is exhausted for this job (local and Claude attempts used up); "
+            "mark_blocked and call_sitdown so Don decides"
         )
+    if job.attempts >= MAX_ATTEMPTS * 2:
+        raise GuardError(f"job has had {job.attempts} attempts; mark_blocked or ask Don")
 
 
 def clean_text(text: str, what: str, cap: int) -> str:
