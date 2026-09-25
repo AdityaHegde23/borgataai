@@ -1049,6 +1049,8 @@ Any racket with a history of completed jobs provides ground truth.
 
 Output: `bench/reports/<date>.md` with a table per job and totals.
 
+Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,borgata_local]`. Cases file format and configurations: `src/borgata/bench/cases.py`; design: D-020.
+
 ---
 
 ## 19. Open questions and things to verify
