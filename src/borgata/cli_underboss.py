@@ -42,6 +42,26 @@ def underboss_run(
     engine.run()
 
 
+@underboss_app.command("tick")
+def underboss_tick(
+    fallback: Annotated[bool, typer.Option(help="No model: templates only.")] = False,
+) -> None:
+    """Run one Underboss agent tick now (imported lazily: the engine never loads LLM libs)."""
+    from borgata.db import hits as hits_repo
+    from borgata.underboss.agent.runner import run_tick
+
+    settings = _cli._settings()
+    crew = settings.engine.underboss_crew
+    model = settings.crews.claude.api_model if crew == "claude" else settings.crews.local.model
+    with _db(settings) as conn:
+        with transaction(conn):
+            hit_id = hits_repo.create(
+                conn, role="underboss", model=model, racket_id=None, job_id=None, crew=crew
+            )
+            hits_repo.claim_start(conn, hit_id)
+        typer.echo(run_tick(conn, settings, get_registry(), hit_id, fallback=fallback))
+
+
 @app.command("lay-low")
 def lay_low_cmd(
     now: Annotated[bool, typer.Option("--now", help="Also kill running hits.")] = False,

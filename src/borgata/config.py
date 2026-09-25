@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
@@ -63,6 +63,11 @@ class EngineSettings(BaseModel):
     stale_racket_h: float = 24.0
     direct_dispatch: bool = False  # Phase 3: the Consigliere decides (D-007)
     consigliere_tick_h: float = 2.0
+    underboss_agent: bool = True  # false: the engine runs alone (templates only)
+    underboss_tick_h: float = 4.0
+    underboss_crew: Literal["local", "claude"] = "local"
+    morning_hour: int = 7  # local time; the Morning Word is due from this hour
+    p1_word_s: float = 30.0  # how long a fired P1 waits for the agent's words (D-016)
     pr_poll_min: float = 10.0
     upgrade_wait_min: float = 20.0
     bank_close_at: float = 0.95

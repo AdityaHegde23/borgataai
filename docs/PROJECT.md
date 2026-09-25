@@ -697,6 +697,7 @@ The Underboss engine evaluates these rules every tick. The Underboss agent only 
 | Bank empty (Claude daily budget) with P1 jobs pending | immediate |
 | P1 racket deadline at risk (open jobs, deadline < 48 h) | once/day |
 
+- **Wording:** a fired P1 waits at most `p1_word_s` (30 s) for the agent's words, then the template goes out (D-016).
 - **Channels:** Wire plugins. Default iMessage via `osascript`; optional FaceTime Audio ring for the "wake me" subset (Lookout, DB, Omertà).
 - **Dedupe:** same `dedupe_key` suppressed for 6 h (configurable).
 - **Fallback:** if the primary channel fails, retry, then use the next channel (e.g. `ntfy`). The Lookout uses its own minimal sender so it doesn't depend on the Underboss.
@@ -736,7 +737,7 @@ The engine wakes the agent: each morning (Morning Word), when a kick-up is `bloc
 | `wake_consigliere(racket_id)` | Run that Consigliere's tick early | Concurrency limits still apply |
 | `pause_racket` / `resume_racket(racket_id, reason)` | Stop or restart new work for one racket | Can't bless/unbless; Don can override |
 | `boost_racket(racket_id, hours)` | Temporary queue boost | Can't change Don's priority flags |
-| `raise_family_sitdown(question, options, urgency)` | Ask Don something at family level (home page) | Can't include racket internals it never saw |
+| `raise_family_sitdown(question, options, urgency)` | Ask Don something at family level (table `family_sitdowns`, home page) | Can't include racket internals it never saw |
 | `write_morning_word(text)` / `word_p1(wire_id, text)` | Publish the briefing / fill a fired P1's text | Can't create, suppress or delay a P1 |
 | `end_tick(summary)` | Finish | — |
 

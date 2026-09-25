@@ -4,34 +4,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
 
+from borgata.agentshell import Tool
 from borgata.consigliere.context import TickContext
 from borgata.db import family
 
 ToolFn = Callable[[TickContext, Any], str]
-
-
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    description: str
-    args: type[BaseModel]
-    fn: ToolFn
-
-    def schema(self) -> dict[str, Any]:
-        """OpenAI-style function schema for bind_tools."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.args.model_json_schema(),
-            },
-        }
+__all__ = ["NoArgs", "Tool", "ToolFn", "as_text", "clear_pending", "pending", "set_pending"]
 
 
 class NoArgs(BaseModel):
