@@ -58,7 +58,7 @@ def _dispatch(ctx: TickContext, a: SendCapo, *, resume_from: str | None = None) 
     else:
         job = guards.own_job(ctx, a.job_id)
         guards.attempts_left(ctx, job)
-        guards.clean_text(a.contract, "contract", guards.CONTRACT_CAP)
+        guards.clean_text(ctx, a.contract, "contract", guards.CONTRACT_CAP)
         allowed = guards.allowed_globs(a.allowed_paths)
         if job.status in ("failed", "blocked"):
             raise guards.GuardError(f"job is {job.status}; use retry (or mark_blocked)")
@@ -170,7 +170,7 @@ def open_pr(ctx: TickContext, a: OpenPr) -> str:
     if not branch.startswith(prefix) or branch == base:
         raise guards.GuardError("job branches must use the racket's agent prefix")
     guards.sitdown_cleared(ctx, job, turf_mod.diff_paths(t))
-    guards.clean_text(a.title + "\n" + a.body, "PR text", 8200)
+    guards.clean_text(ctx, a.title + "\n" + a.body, "PR text", 8200)
     front = cast(Front, ctx.registry.get("fronts", ctx.racket.front))
     try:
         url = front.open_pr(t.path, branch, base, a.title, a.body)
@@ -200,7 +200,7 @@ class MarkBlocked(BaseModel):
 
 def mark_blocked(ctx: TickContext, a: MarkBlocked) -> str:
     job = guards.own_job(ctx, a.job_id)
-    guards.clean_text(a.reason, "reason", 500)
+    guards.clean_text(ctx, a.reason, "reason", 500)
     with transaction(ctx.conn):
         jobs_repo.set_status(ctx.conn, job.id, "blocked")
         kickups.add(
@@ -233,6 +233,7 @@ def call_sitdown(ctx: TickContext, a: CallSitdown) -> str:
     else:
         job = guards.own_job(ctx, a.job_id) if a.job_id else None
         guards.clean_text(
+            ctx,
             a.question + "\n" + a.context + "\n" + "\n".join(a.options),
             "sit-down",
             guards.QUESTION_CAP * 3,
@@ -325,7 +326,7 @@ class KickUp(BaseModel):
 
 
 def kick_up(ctx: TickContext, a: KickUp) -> str:
-    guards.clean_text(a.summary, "kick-up", guards.KICKUP_CAP)
+    guards.clean_text(ctx, a.summary, "kick-up", guards.KICKUP_CAP)
     with transaction(ctx.conn):
         kickups.add(ctx.conn, ctx.racket.id, a.kind, a.summary, urgency=a.urgency)
         whispers.add(ctx.conn, "kickup", racket_id=ctx.racket.id, payload={"kind": a.kind})

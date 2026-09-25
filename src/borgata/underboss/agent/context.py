@@ -5,12 +5,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from borgata import omerta_watch
 from borgata.agentshell import Budget
 from borgata.config import Settings
 from borgata.dossier import UNDERBOSS, create_skeleton, dossier_dir
 from borgata.dossier.tools import DossierTools
 from borgata.plugins.registry import Registry
-from borgata.vetting.omerta import OmertaError, scan_text
 
 ACTOR = "underboss_agent"
 
@@ -30,17 +30,14 @@ class UnderbossContext:
     def actor(self) -> str:
         return ACTOR
 
+    def _scan(self, text: str) -> list[object]:
+        problem = omerta_watch.check(self.conn, text, actor=ACTOR, where="dossier")
+        return [problem] if problem else []
+
     @property
     def dossier(self) -> DossierTools:
         if self._dossier is None:
             path = dossier_dir(self.settings.dossiers_root, UNDERBOSS)
             create_skeleton(path, created_by=ACTOR)
-            self._dossier = DossierTools(self.conn, UNDERBOSS, path, _scanner, actor=ACTOR)
+            self._dossier = DossierTools(self.conn, UNDERBOSS, path, self._scan, actor=ACTOR)
         return self._dossier
-
-
-def _scanner(text: str) -> list[object]:
-    try:
-        return list(scan_text(text))
-    except OmertaError as exc:
-        return [f"omerta unavailable: {exc}"]

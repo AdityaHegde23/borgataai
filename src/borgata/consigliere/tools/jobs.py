@@ -108,7 +108,7 @@ def create_job(ctx: TickContext, a: CreateJob) -> str:
     guards.can_create_job(ctx)
     if a.parent_id:
         guards.own_job(ctx, a.parent_id)
-    guards.clean_text(a.title + "\n" + a.description, "job text", 4200)
+    guards.clean_text(ctx, a.title + "\n" + a.description, "job text", 4200)
     with transaction(ctx.conn):
         job = jobs_repo.create(
             ctx.conn,

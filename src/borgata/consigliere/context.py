@@ -10,6 +10,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import cast
 
+from borgata import omerta_watch
 from borgata.agentshell import Budget
 from borgata.config import Settings
 from borgata.dossier import racket_namespace
@@ -48,10 +49,17 @@ class TickContext:
                 self.conn,
                 racket_namespace(self.racket.id),
                 self.racket.dossier_path,
-                omerta_scanner,
+                self._scan,
                 actor=self.actor,
             )
         return self._dossier
+
+    def _scan(self, text: str) -> list[object]:
+        """Dossier writes: findings refuse the write and raise a P1 (ledger `omerta_finding`)."""
+        problem = omerta_watch.check(
+            self.conn, text, actor=self.actor, where="dossier", racket_id=self.racket.id
+        )
+        return [problem] if problem else []
 
 
 def omerta_scanner(text: str) -> list[object]:

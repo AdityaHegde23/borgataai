@@ -30,6 +30,17 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_wire_memory() -> None:
+    """The Wire sender and the Lookout keep an in-process dedupe memory (for an unwritable
+    DB). It's module state, so clear it or one test's alert suppresses another's."""
+    from borgata import lookout
+    from borgata.wire import sender
+
+    sender._memory.clear()
+    lookout._memory.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_agent_processes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Engine tests must never start a real Consigliere or Underboss (they'd call a model).
     Tests that want ticks inject their own spawners."""
