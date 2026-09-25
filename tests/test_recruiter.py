@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -9,148 +9,147 @@ import pytest
 
 from borgata.db import rackets as rackets_repo
 from borgata.plugins.registry import get_registry
-from borgata.recruiter import REPORT_KEY, RecruitError, recruit
-from tests.conftest import MakeRacket
+from borgata.recruiter import Draft, EnlistError, check_rackets, enlist, survey
+from tests.conftest import MINIMAL, MakeRepo
 
 
-def _recruit(db: sqlite3.Connection, tmp_path: Path):  # noqa: ANN202
-    return recruit(db, tmp_path / "rackets", get_registry())
+def _enlist(db: sqlite3.Connection, tmp_path: Path, draft: Draft):  # noqa: ANN202
+    return enlist(db, draft, get_registry(), tmp_path / "dossiers")
 
 
 def _ledger(db: sqlite3.Connection, action: str) -> list[sqlite3.Row]:
     return db.execute("SELECT * FROM ledger WHERE action = ?", (action,)).fetchall()
 
 
-def test_new_rackets_are_registered_unblessed(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
+@pytest.mark.parametrize(
+    ("remote", "front"),
+    [
+        ("https://github.com/me/web-dash.git", "github"),
+        ("git@github.com:me/web-dash.git", "github"),
+        ("https://org@dev.azure.com/org/proj/_git/repo", "azure_devops"),
+        ("https://org.visualstudio.com/proj/_git/repo", "azure_devops"),
+        ("https://gitlab.example.com/me/repo.git", None),
+        (None, None),
+    ],
+)
+def test_survey_drafts_fields_from_the_repo(
+    make_repo: MakeRepo, remote: str | None, front: str | None
 ) -> None:
-    make_racket("alpha", priority="P2", blessed=True)  # manifest can't bless itself
-    make_racket("beta")
-    report = _recruit(db, tmp_path)
-    assert report.registered == ["alpha", "beta"]
-    alpha = rackets_repo.get(db, "alpha")
-    assert alpha is not None
-    assert alpha.blessed is False and alpha.priority == "P2" and alpha.status == "active"
-    assert alpha.racket_path == (tmp_path / "rackets" / "alpha").resolve()
-    assert alpha.settings["git"] == {"base_branch": "main", "branch_prefix": "agent/"}
-    assert any("blessed: true ignored" in w.message for w in report.warnings)
-    rows = _ledger(db, "racket_recruited")
-    assert {(r["actor"], r["racket_id"]) for r in rows} == {
-        ("recruiter", "alpha"),
-        ("recruiter", "beta"),
-    }
+    draft = survey(make_repo("Web Dash", remote=remote))
+    assert draft.fields["id"] == "web-dash"
+    assert draft.fields["name"] == "Web Dash"
+    assert draft.fields["trade"] == "generic"
+    assert draft.fields["git"] == {"base_branch": "main"}
+    assert draft.fields.get("front") == front
+    assert bool(draft.notes) == (front is None)
+    assert not draft.from_manifest
 
 
-def test_rerun_is_idempotent_and_leaves_db_authoritative(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
+def test_survey_starts_from_an_optional_manifest(make_repo: MakeRepo) -> None:
+    draft = survey(make_repo(manifest={**MINIMAL, "id": "custom", "priority": "P1"}))
+    assert draft.from_manifest
+    assert draft.fields["id"] == "custom" and draft.fields["priority"] == "P1"
+
+
+def test_survey_reports_a_broken_manifest(make_repo: MakeRepo) -> None:
+    with pytest.raises(EnlistError, match="invalid YAML"):
+        survey(make_repo(raw_manifest="id: [oops\n"))
+
+
+def test_survey_rejects_non_repos_and_subfolders(tmp_path: Path, make_repo: MakeRepo) -> None:
+    with pytest.raises(EnlistError, match="not a folder"):
+        survey(tmp_path / "nowhere")
+    (tmp_path / "plain").mkdir()
+    with pytest.raises(EnlistError, match="not a git repository"):
+        survey(tmp_path / "plain")
+    sub = make_repo() / "src"
+    sub.mkdir()
+    with pytest.raises(EnlistError, match="not the repository root"):
+        survey(sub)
+
+
+def test_enlisted_racket_is_unblessed_with_a_dossier(
+    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo
 ) -> None:
-    make_racket("alpha")
-    _recruit(db, tmp_path)
-    rackets_repo.set_blessed(db, "alpha", True)
-    make_racket("alpha", priority="P1")  # manifest edits need `borgata sync`, not recruit
-    report = _recruit(db, tmp_path)
-    assert report.registered == [] and report.unchanged == ["alpha"]
-    alpha = rackets_repo.get(db, "alpha")
-    assert alpha is not None and alpha.blessed and alpha.priority == "P3"
+    repo = make_repo(manifest={**MINIMAL, "blessed": True})  # a manifest can't bless itself
+    racket = _enlist(db, tmp_path, survey(repo))
+    assert racket.id == "demo" and racket.blessed is False and racket.status == "active"
+    assert racket.racket_path == repo.resolve()
+    assert racket.dossier_path == (tmp_path / "dossiers" / "demo").resolve()
+    for rel in ("raw/README.md", "wiki/index.md", "wiki/log.md"):
+        assert (racket.dossier_path / rel).is_file()
+    assert not (repo / ".borgata" / "dossier").exists()  # nothing written into the racket
+    [row] = _ledger(db, "racket_enlisted")
+    assert (row["actor"], row["racket_id"]) == ("don", "demo")
+    assert '"blessed_in_manifest_ignored": true' in row["detail"]
+
+
+def test_enlist_keeps_existing_dossier_files(
+    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo
+) -> None:
+    index = tmp_path / "dossiers" / "demo" / "wiki" / "index.md"
+    index.parent.mkdir(parents=True)
+    index.write_text("mine")
+    _enlist(db, tmp_path, survey(make_repo()))
+    assert index.read_text() == "mine"
 
 
 @pytest.mark.parametrize(
-    ("overrides", "fragment"),
+    ("change", "fragment"),
     [
         ({"trade": "cobol"}, "trade: unknown plugin 'cobol'"),
         ({"front": "gitea"}, "front: unknown plugin 'gitea'"),
+        ({"id": "Bad Id"}, "id:"),
         ({"git": {}}, "git.base_branch"),
     ],
 )
-def test_invalid_manifests_are_warned_and_skipped(
+def test_invalid_drafts_are_refused(
     db: sqlite3.Connection,
     tmp_path: Path,
-    make_racket: MakeRacket,
-    overrides: dict[str, object],
+    make_repo: MakeRepo,
+    change: dict[str, object],
     fragment: str,
 ) -> None:
-    make_racket("bad", **overrides)
-    make_racket("good")
-    report = _recruit(db, tmp_path)
-    assert report.registered == ["good"]
-    assert any(fragment in w.message and "bad" in w.path for w in report.warnings)
-    assert rackets_repo.get(db, "bad") is None
+    draft = survey(make_repo())
+    draft.fields.update(change)
+    with pytest.raises(EnlistError) as exc:
+        _enlist(db, tmp_path, draft)
+    assert any(fragment in p for p in exc.value.problems)
+    assert rackets_repo.list_all(db) == []
 
 
-def test_broken_yaml_is_reported(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
+def test_symlinked_path_escaping_racket_is_refused(
+    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo
 ) -> None:
-    make_racket("bad", raw="id: [oops\n")
-    report = _recruit(db, tmp_path)
-    assert report.registered == []
-    assert "invalid YAML" in report.warnings[0].message
+    other = make_repo("other")
+    repo = make_repo(manifest={**MINIMAL, "paths": {"context": "ctx.md"}})
+    os.symlink(other / ".git" / "config", repo / "ctx.md")
+    with pytest.raises(EnlistError, match="escapes the racket folder"):
+        _enlist(db, tmp_path, survey(repo))
 
 
-def test_symlinked_path_escaping_racket_is_rejected(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
+def test_duplicate_id_and_duplicate_folder_are_refused(
+    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo
 ) -> None:
-    other = make_racket("other")
-    sneaky = make_racket("sneaky", paths={"context": "ctx.md"})
-    os.symlink(other / ".borgata" / "racket.yaml", sneaky / "ctx.md")
-    report = _recruit(db, tmp_path)
-    assert report.registered == ["other"]
-    assert any("escapes the racket folder" in w.message for w in report.warnings)
+    _enlist(db, tmp_path, survey(make_repo("demo")))
+    with pytest.raises(EnlistError, match="racket id 'demo' is taken"):
+        _enlist(db, tmp_path, survey(make_repo("demo2", manifest=MINIMAL)))
+    again = survey(make_repo("demo3"))
+    _enlist(db, tmp_path, again)
+    again.fields["id"] = "renamed"
+    with pytest.raises(EnlistError, match="already racket 'demo3'"):
+        _enlist(db, tmp_path, again)
 
 
-def test_duplicate_ids_register_neither(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
+def test_check_archives_vanished_rackets_once(
+    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo
 ) -> None:
-    make_racket("one", id="same")
-    make_racket("two", id="same")
-    report = _recruit(db, tmp_path)
-    assert report.registered == []
-    assert sum("duplicate racket id" in w.message for w in report.warnings) == 2
-
-
-def test_folder_whose_id_changed_is_not_registered_twice(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
-) -> None:
-    make_racket("alpha")
-    _recruit(db, tmp_path)
-    make_racket("alpha", id="renamed")
-    report = _recruit(db, tmp_path)
-    assert report.registered == []
-    assert any("already registered as racket 'alpha'" in w.message for w in report.warnings)
-
-
-def test_missing_rackets_are_archived_not_deleted(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
-) -> None:
-    path = make_racket("alpha")
-    _recruit(db, tmp_path)
-    (path / ".borgata" / "racket.yaml").unlink()
-    report = _recruit(db, tmp_path)
-    assert report.archived == ["alpha"]
-    alpha = rackets_repo.get(db, "alpha")
-    assert alpha is not None and alpha.status == "archived"
+    gone = make_repo("gone")
+    _enlist(db, tmp_path, survey(gone))
+    _enlist(db, tmp_path, survey(make_repo("kept")))
+    shutil.rmtree(gone)
+    assert check_rackets(db) == ["gone"]
+    assert check_rackets(db) == []
+    racket = rackets_repo.get(db, "gone")
+    assert racket is not None and racket.status == "archived"
     assert len(_ledger(db, "racket_archived")) == 1
-    assert _recruit(db, tmp_path).archived == []  # not archived twice
-
-
-def test_hidden_folders_and_folders_without_manifest_are_ignored(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
-) -> None:
-    make_racket(".hidden")
-    (tmp_path / "rackets" / "plain-folder").mkdir()
-    report = _recruit(db, tmp_path)
-    assert report.registered == [] and report.warnings == []
-
-
-def test_report_is_kept_in_family_state(
-    db: sqlite3.Connection, tmp_path: Path, make_racket: MakeRacket
-) -> None:
-    make_racket("bad", trade="cobol")
-    _recruit(db, tmp_path)
-    row = db.execute("SELECT value FROM family WHERE key = ?", (REPORT_KEY,)).fetchone()
-    saved = json.loads(row["value"])
-    assert saved["registered"] == [] and len(saved["warnings"]) == 1
-
-
-def test_missing_root_is_an_error(db: sqlite3.Connection, tmp_path: Path) -> None:
-    with pytest.raises(RecruitError):
-        recruit(db, tmp_path / "nowhere", get_registry())

@@ -1,4 +1,4 @@
-"""The `borgata` command line (Phase 0: db migrate, recruit, bless, roll-call)."""
+"""The `borgata` command line (Phase 0: db migrate, enlist, recruit, bless, roll-call)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from borgata.db.connection import connect
 from borgata.db.migrate import MigrationError, current_version, discover, migrate
 from borgata.db.tx import transaction
 from borgata.plugins.registry import get_registry
-from borgata.recruiter import RecruitError, recruit
+from borgata.recruiter import EnlistError, check_rackets, enlist, survey
 
 app = typer.Typer(help="Borgata: local multi-agent orchestration.", no_args_is_help=True)
 db_app = typer.Typer(help="Database commands.", no_args_is_help=True)
@@ -69,32 +69,58 @@ def db_migrate() -> None:
         typer.echo("database is up to date")
 
 
-@app.command("recruit")
-def recruit_cmd(
-    root: Annotated[
-        Path | None, typer.Option(help="Folder to scan (default: RACKETS_ROOT).")
-    ] = None,
+@app.command("enlist")
+def enlist_cmd(
+    path: Path,
+    racket_id: Annotated[str | None, typer.Option("--id", help="Racket id (slug).")] = None,
+    name: Annotated[str | None, typer.Option(help="Display name.")] = None,
+    trade: Annotated[str | None, typer.Option(help="Trade plugin.")] = None,
+    front: Annotated[str | None, typer.Option(help="Front (git host) plugin.")] = None,
+    base_branch: Annotated[str | None, typer.Option(help="Branch PRs target.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask to confirm.")] = False,
 ) -> None:
-    """Register rackets found under RACKETS_ROOT. New rackets are always unblessed."""
+    """Add a racket by path. It is registered unblessed; bless it when ready."""
     settings = _settings()
-    scan_root = root or settings.rackets_root
-    if scan_root is None:
-        raise _fail("RACKETS_ROOT is not set (env var or rackets_root in config/borgata.toml)")
+    registry = get_registry()
+    try:
+        draft = survey(path)
+    except EnlistError as exc:
+        raise _fail(str(exc)) from exc
+    f = draft.fields
+    for key, value in (("id", racket_id), ("name", name), ("trade", trade), ("front", front)):
+        if value is not None:
+            f[key] = value
+    if base_branch is not None:
+        f.setdefault("git", {})["base_branch"] = base_branch
+    for note in draft.notes:
+        typer.secho(f"note: {note}", fg=typer.colors.YELLOW)
+    if "front" not in f:
+        if yes:
+            raise _fail(f"--front is required (known: {', '.join(registry.names('fronts'))})")
+        f["front"] = typer.prompt(f"front ({', '.join(registry.names('fronts'))})")
+    typer.echo(f"racket   {f['id']} ({f['name']})\npath     {draft.racket_path}")
+    typer.echo(f"trade    {f['trade']}\nfront    {f['front']}")
+    typer.echo(f"base     {f.get('git', {}).get('base_branch')}")
+    if not yes and not typer.confirm("enlist this racket?", default=True):
+        raise typer.Exit(code=1)
     with _db(settings) as conn:
         try:
-            report = recruit(conn, scan_root, get_registry())
-        except RecruitError as exc:
-            raise _fail(str(exc)) from exc
-    for racket_id in report.registered:
-        typer.echo(f"recruited  {racket_id} (unblessed)")
-    for racket_id in report.archived:
-        typer.echo(f"archived   {racket_id} (manifest missing)")
-    for w in report.warnings:
-        typer.secho(f"warning    {w.path}: {w.message}", fg=typer.colors.YELLOW)
-    typer.echo(
-        f"{len(report.registered)} recruited, {len(report.unchanged)} unchanged, "
-        f"{len(report.archived)} archived, {len(report.warnings)} warnings"
-    )
+            racket = enlist(conn, draft, registry, settings.dossiers_root)
+        except EnlistError as exc:
+            raise _fail("cannot enlist: " + "; ".join(exc.problems)) from exc
+    typer.echo(f"enlisted {racket.id} (unblessed)")
+    typer.echo(f"dossier  {racket.dossier_path}  (drop business docs in raw/)")
+    typer.echo(f"next     set flags on the Books, then `borgata bless {racket.id}`")
+
+
+@app.command("recruit")
+def recruit_cmd() -> None:
+    """Daily check: archive rackets whose folder or git repo is gone."""
+    with _db(_settings()) as conn:
+        archived = check_rackets(conn)
+    for racket_id in archived:
+        typer.echo(f"archived {racket_id} (folder or git repo missing)")
+    typer.echo(f"{len(archived)} archived")
 
 
 @app.command("bless")
@@ -129,7 +155,7 @@ def roll_call() -> None:
             "SELECT racket_id, COUNT(*) FROM hits WHERE status = 'running' GROUP BY racket_id",
         )
     if not rackets:
-        typer.echo("no rackets; run `borgata recruit`")
+        typer.echo("no rackets; add one with `borgata enlist <path>`")
         return
     header = ("RACKET", "PRI", "BLESSED", "STATUS", "CREW", "TRADE", "FRONT", "JOBS", "HITS")
     rows = [header] + [

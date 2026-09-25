@@ -24,14 +24,14 @@ def test_minimal_manifest_gets_defaults(tmp_path: Path) -> None:
         )
     )
     assert m.priority == "P3" and m.crew == "local" and m.blessed is False
-    assert m.paths.dossier == ".borgata/dossier/"
+    assert m.paths.context == ".borgata/context.md"
     assert m.git.branch_prefix == "agent/"
     assert m.limits.capo_wall_clock_min is None  # family default applies later
 
 
 def test_spec_example_manifest_parses(tmp_path: Path) -> None:
     doc = EXAMPLE.read_text()
-    example = doc.split("### 7.1 Racket manifest")[1].split("```yaml\n", 1)[1].split("```", 1)[0]
+    example = doc.split("### 7.1 Racket spec")[1].split("```yaml\n", 1)[1].split("```", 1)[0]
     m = load_manifest(_write(tmp_path, example))
     assert m.id == "de-pipelines" and m.trade == "adf_dacpac" and m.front == "azure_devops"
     assert m.deadline == date(2026, 12, 31)

@@ -22,7 +22,7 @@ class Racket:
     racket_path: Path
     context_path: str
     rules_path: str
-    dossier_path: str
+    dossier_path: Path  # Borgata-side: <dossiers_root>/<id>/ (raw/ + wiki/)
     blessed: bool = False
     status: RacketStatus = "active"
     priority: Priority = "P3"
@@ -44,7 +44,7 @@ class Racket:
             racket_path=Path(row["racket_path"]),
             context_path=row["context_path"],
             rules_path=row["rules_path"],
-            dossier_path=row["dossier_path"],
+            dossier_path=Path(row["dossier_path"]),
             blessed=bool(row["blessed"]),
             status=row["status"],
             priority=row["priority"],

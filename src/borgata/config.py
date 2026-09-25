@@ -1,6 +1,6 @@
 """Family settings: config/borgata.toml, overridden by environment variables.
 
-Precedence (highest first): BORGATA_* / RACKETS_ROOT env vars, then the TOML file.
+Precedence (highest first): BORGATA_* env vars, then the TOML file.
 Relative paths resolve against the Borgata home (BORGATA_HOME, default: this repo).
 """
 
@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, Field, model_validator
+from pydantic import BaseModel, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -30,16 +30,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
         env_nested_delimiter="__",
-        populate_by_name=True,
         extra="forbid",
     )
 
     home: Path = _REPO_ROOT
-    rackets_root: Path | None = Field(
-        default=None,
-        validation_alias=AliasChoices("rackets_root", "BORGATA_RACKETS_ROOT", "RACKETS_ROOT"),
-    )
     data_dir: Path = Path("data")
+    dossiers_root: Path = Path("data/dossiers")  # one folder per racket, plus underboss/
     migrations_dir: Path = Path("migrations")
     limits: FamilyLimits = FamilyLimits()
 
@@ -60,8 +56,7 @@ class Settings(BaseSettings):
         self.home = self.home.expanduser().resolve()
         self.data_dir = self._under_home(self.data_dir)
         self.migrations_dir = self._under_home(self.migrations_dir)
-        if self.rackets_root is not None:
-            self.rackets_root = self._under_home(self.rackets_root)
+        self.dossiers_root = self._under_home(self.dossiers_root)
         return self
 
     def _under_home(self, path: Path) -> Path:

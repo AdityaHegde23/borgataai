@@ -1,1 +1,2 @@
-- [uv needs --system-certs](uv-system-certs.md) — PyPI TLS fails without it on this machine
+- [uv needs --system-certs](uv-system-certs.md) — PyPI TLS fails without it; export UV_SYSTEM_CERTS=1 for uv run too
+- [Personal GitHub repo](github-personal-account.md) — push/issues via .envrc token + GH_HOST=github.com, not the default work gh login

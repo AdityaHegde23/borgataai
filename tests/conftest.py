@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import sqlite3
+import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -17,11 +19,9 @@ MIGRATIONS = REPO_ROOT / "migrations"
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the developer's shell (RACKETS_ROOT, BORGATA_*) out of the tests."""
-    import os
-
+    """Keep the developer's shell (BORGATA_*) out of the tests."""
     for key in list(os.environ):
-        if key == "RACKETS_ROOT" or key.startswith("BORGATA_"):
+        if key.startswith("BORGATA_"):
             monkeypatch.delenv(key)
 
 
@@ -35,7 +35,7 @@ def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(home=tmp_path, migrations_dir=MIGRATIONS, rackets_root=tmp_path / "rackets")
+    return Settings(home=tmp_path, migrations_dir=MIGRATIONS)
 
 
 MINIMAL: dict[str, object] = {
@@ -46,19 +46,29 @@ MINIMAL: dict[str, object] = {
     "git": {"base_branch": "main"},
 }
 
-MakeRacket = Callable[..., Path]
+MakeRepo = Callable[..., Path]
 
 
 @pytest.fixture
-def make_racket(tmp_path: Path) -> MakeRacket:
-    """Create `<tmp>/rackets/<folder>/.borgata/racket.yaml` from overrides of MINIMAL."""
+def make_repo(tmp_path: Path) -> MakeRepo:
+    """Create a throwaway git repo `<tmp>/repos/<name>`, optionally with a remote/manifest."""
 
-    def _make(folder: str = "demo", raw: str | None = None, **overrides: object) -> Path:
-        path = tmp_path / "rackets" / folder
-        (path / ".borgata").mkdir(parents=True, exist_ok=True)
-        data = {**MINIMAL, "id": folder, **overrides}
-        text = raw if raw is not None else yaml.safe_dump(data)
-        (path / ".borgata" / "racket.yaml").write_text(text)
+    def _make(
+        name: str = "demo",
+        *,
+        remote: str | None = "https://github.com/someone/demo.git",
+        manifest: dict[str, object] | None = None,
+        raw_manifest: str | None = None,
+    ) -> Path:
+        path = tmp_path / "repos" / name
+        path.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+        if remote:
+            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+        if manifest is not None or raw_manifest is not None:
+            (path / ".borgata").mkdir()
+            text = raw_manifest if raw_manifest is not None else yaml.safe_dump(manifest)
+            (path / ".borgata" / "racket.yaml").write_text(text)
         return path
 
     return _make

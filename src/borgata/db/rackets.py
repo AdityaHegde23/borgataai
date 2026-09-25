@@ -11,7 +11,9 @@ from borgata.manifest import Manifest
 from borgata.models import Racket, RacketStatus
 
 
-def insert_from_manifest(conn: sqlite3.Connection, m: Manifest, racket_path: Path) -> None:
+def insert_from_manifest(
+    conn: sqlite3.Connection, m: Manifest, racket_path: Path, dossier_path: Path
+) -> None:
     """Register a racket from its manifest. Always unblessed, whatever the manifest says."""
     now = now_iso()
     conn.execute(
@@ -36,7 +38,7 @@ def insert_from_manifest(conn: sqlite3.Connection, m: Manifest, racket_path: Pat
             str(racket_path),
             m.paths.context,
             m.paths.rules,
-            m.paths.dossier,
+            str(dossier_path),
             json.dumps(m.associates),
             json.dumps(m.settings_json(), sort_keys=True),
             now,

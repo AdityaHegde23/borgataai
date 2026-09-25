@@ -1,6 +1,7 @@
-"""Racket manifest: `<racket>/.borgata/racket.yaml` schema and loader (docs/PROJECT.md §7.1).
+"""Racket spec: the fields Don sets when enlisting a racket (docs/PROJECT.md §7.1).
 
-The manifest seeds the database at recruitment; after that the database is authoritative.
+A racket may carry an optional `<racket>/.borgata/racket.yaml` with the same schema; if it
+does, enlisting starts from it. Either way the database is authoritative afterwards.
 Plugin names are checked against the registry by the Recruiter, not here.
 """
 
@@ -40,11 +41,12 @@ def _relative_path(value: str) -> str:
 
 
 class Paths(_Strict):
+    """Optional files in the racket repo; if present they are raw sources for the dossier."""
+
     context: str = ".borgata/context.md"
     rules: str = ".borgata/rules.md"
-    dossier: str = ".borgata/dossier/"
 
-    @field_validator("context", "rules", "dossier")
+    @field_validator("context", "rules")
     @classmethod
     def _relative(cls, v: str) -> str:
         return _relative_path(v)
@@ -132,8 +134,11 @@ def load_manifest(path: Path) -> Manifest:
     try:
         return Manifest.model_validate(data)
     except ValidationError as exc:
-        problems = [
-            f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}"
-            for err in exc.errors()
-        ]
-        raise ManifestError(path, problems) from exc
+        raise ManifestError(path, problems_of(exc)) from exc
+
+
+def problems_of(exc: ValidationError) -> list[str]:
+    """Readable one-line problems, e.g. `git.base_branch: Field required`."""
+    return [
+        f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}" for err in exc.errors()
+    ]
