@@ -54,6 +54,7 @@ def test_first_tick_is_scheduled_and_then_waits(family: Family) -> None:
     assert len(report.ticks) == 1
     hit = hits_repo.get(family.db, report.ticks[0])
     assert hit is not None and hit.role == "consigliere" and hit.crew == "local"
+    assert family_db.get(family.db, "dossier_lint:demo")  # weekly lint ran
     family_db.put(family.db, "consigliere_last_tick:demo", "2099-01-01T00:00:00.000Z")
     hits_repo.finish(family.db, hit.id, status="succeeded", exit_reason="done")
     assert _engine(family, spawns).tick(family.db).ticks == []  # not due, nothing new

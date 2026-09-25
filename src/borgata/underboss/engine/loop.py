@@ -49,6 +49,8 @@ from borgata.db import rackets as rackets_repo
 from borgata.db.connection import connect
 from borgata.db.hits import Hit
 from borgata.db.tx import transaction
+from borgata.dossier import lint as dossier_lint
+from borgata.dossier import racket_namespace
 from borgata.models import CrewName, Job, Racket
 from borgata.plugins.protocols import Front, Trade
 from borgata.plugins.registry import Registry
@@ -384,6 +386,22 @@ class Engine:
                         detail={"reason": "starvation"},
                     )
             self._stale_check(conn, racket, jobs, now)
+            self._weekly_lint(conn, racket, now)
+
+    def _weekly_lint(self, conn: sqlite3.Connection, racket: Racket, now: datetime) -> None:
+        """Dossier lint once a week per racket (§7.4); findings land in family state."""
+        key = f"dossier_linted_at:{racket.id}"
+        last = _parse(family.get(conn, key))
+        if last and now - last < timedelta(days=7):
+            return
+        if not (racket.dossier_path / "wiki").is_dir():
+            return
+        with transaction(conn):
+            family.put(conn, key, _iso(now))
+        try:
+            dossier_lint.lint(conn, racket_namespace(racket.id), racket.dossier_path, actor=ACTOR)
+        except Exception as exc:  # a broken page must not stop the engine
+            log.warning("dossier_lint_failed", racket=racket.id, error=str(exc)[:200])
 
     def _stale_check(
         self, conn: sqlite3.Connection, racket: Racket, jobs: list[Job], now: datetime

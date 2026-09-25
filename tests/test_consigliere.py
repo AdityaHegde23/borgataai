@@ -94,6 +94,11 @@ def test_job_to_capo_to_vetting_to_pr(family: Family) -> None:
     assert FakeFront.opened and FakeFront.opened[0]["branch"] == f"agent/{job.id}"
     actions = {r["action"] for r in family.db.execute("SELECT action FROM ledger")}
     assert {"tool:send_capo", "tool:open_pr", "vetting_report", "pr_opened"} <= actions
+    # Capo learnings were kept in the dossier by code.
+    learned = family.db.execute(
+        "SELECT value FROM dossier WHERE namespace = 'racket:demo' AND key = 'capo_learnings'"
+    ).fetchone()
+    assert learned and "tests live in tests/" in learned["value"]
     # Only one Capo hit despite the tool re-running on resume.
     assert family.db.execute("SELECT COUNT(*) FROM hits WHERE role='capo'").fetchone()[0] == 1
 

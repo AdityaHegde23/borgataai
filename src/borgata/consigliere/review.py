@@ -44,6 +44,7 @@ def review_hit(ctx: TickContext, hit_id: str) -> dict[str, Any]:
         "learnings": structured.get("learnings") or [],
         "vetting": None,
     }
+    _keep_learnings(ctx, hit.id, out["learnings"])
     if hit.status != "succeeded" or not hit.turf_path or not Path(hit.turf_path, ".git").exists():
         return out
     base = str(ctx.racket.settings.get("git", {}).get("base_branch", "main"))
@@ -85,6 +86,29 @@ def review_hit(ctx: TickContext, hit_id: str) -> dict[str, Any]:
                 detail={"hit": hit.id, "where": "diff"},
             )
     return out
+
+
+LEARNINGS_KEPT = 50
+
+
+def _keep_learnings(ctx: TickContext, hit_id: str, learnings: list[str]) -> None:
+    """Capo learnings go into the dossier by code (fact `capo_learnings`), newest first, so
+    they survive even if the agent never writes them up. Omertà still applies."""
+    if not learnings:
+        return
+    kept = ctx.dossier.read_fact("capo_learnings") or []
+    fresh = [{"hit": hit_id, "text": str(t)[:500]} for t in learnings[:10]]
+    try:
+        ctx.dossier.set_fact("capo_learnings", (fresh + list(kept))[:LEARNINGS_KEPT])
+    except Exception:  # a learning that fails Omertà is dropped, never stored
+        with transaction(ctx.conn):
+            ledger.write(
+                ctx.conn,
+                ctx.actor,
+                "learnings_refused",
+                racket_id=ctx.racket.id,
+                detail={"hit": hit_id},
+            )
 
 
 def latest_vetting(ctx: TickContext, job_id: str) -> dict[str, Any] | None:

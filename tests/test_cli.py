@@ -99,3 +99,19 @@ def test_recruit_archives_vanished(make_repo: MakeRepo) -> None:
     _run("enlist", str(repo), "--yes")
     shutil.rmtree(repo)
     assert _run("recruit") == (0, "archived zeta (folder or git repo missing)\n1 archived\n")
+
+
+def test_bless_creates_the_onboarding_job_once(make_repo: MakeRepo, settings: Settings) -> None:
+    from borgata.db.connection import connect
+
+    _run("db", "migrate")
+    _run("enlist", str(make_repo("omega")), "--yes")
+    _run("bless", "omega")
+    _run("bless", "omega")
+    rows = (
+        connect(settings.db_path)
+        .execute("SELECT title, status, source FROM jobs WHERE racket_id = 'omega'")
+        .fetchall()
+    )
+    assert len(rows) == 1 and rows[0]["title"].startswith("Onboarding")
+    assert (rows[0]["status"], rows[0]["source"]) == ("ready", "consigliere")
