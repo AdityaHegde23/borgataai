@@ -21,3 +21,10 @@ ollama_url = "http://localhost:11434"
 
 [crews.claude]                     # Capo hits on Claude with Claude Code's own auth
 model = "opus"
+
+[books]                            # the Books web app; always bound to 127.0.0.1
+port = 8765
+sse_poll_s = 2.0                   # how often live pages check the ledger for changes
+upload_max_mb = 50                 # per file dropped into a dossier's raw/
+tick_log_page_size = 50
+editor_url = "vscode://file{path}" # how path links open; {path} is the absolute path
