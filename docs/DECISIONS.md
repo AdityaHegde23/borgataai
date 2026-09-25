@@ -1,0 +1,35 @@
+# Decisions made without Don
+
+Don asked (2026-09-24) for all remaining phases to be built without check-ins, with every
+decision taken on his behalf recorded here so he can review and patch later. Each entry: what,
+why, and how to undo it. The spec (`docs/PROJECT.md`) is updated in the same change as always;
+this file is the audit trail.
+
+Format: `D-NNN · date · area` then **Decision / Why / Undo**.
+
+---
+
+### D-001 · 2026-09-24 · Ollama service settings
+**Decision:** `~/Library/LaunchAgents/sh.brew.ollama.plist` now sets `OLLAMA_CONTEXT_LENGTH=65536`, `OLLAMA_KEEP_ALIVE=10m` (Don's choice), `OLLAMA_NUM_PARALLEL=2`, `OLLAMA_MAX_LOADED_MODELS=2`, on top of the existing flash attention and q8_0 KV cache.
+**Why:** the default 32k context made the delegated Qwen job run out of room (its prompt reached 32,665 tokens). Two slots: one for the single local Capo, one so the short Consigliere/Underboss requests run alongside it instead of evicting the Capo's prompt cache (Don: "have them wait in parallel and run in between"). 48 GB fits two 64k slots of `qwen3.8:27b`.
+**Undo:** edit the plist, then `launchctl bootout gui/$(id -u)/sh.brew.ollama && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/sh.brew.ollama.plist`. Note: `brew services` may rewrite the plist on upgrade; re-apply if so.
+
+### D-002 · 2026-09-24 · Local concurrency: one Capo lane, one agent lane
+**Decision:** at most **1** local-crew Capo hit at a time (spec said 2). Consigliere and Underboss agent ticks on the local crew use a separate lane of 1, so they interleave with a running Capo rather than queue behind it. Claude-crew limits unchanged (3 Capos, 2 Consigliere ticks).
+**Why:** measured: one 27B model on one GPU; parallel Capos only slow each other down, and each needs its own 64k KV cache.
+**Undo:** `[engine]` limits in `config/borgata.toml`.
+
+### D-003 · 2026-09-24 · Crew routing by racket priority (Don's rule, encoded)
+**Decision:** P1 rackets: Capo crew floor is `claude` (Opus). P2–P4: `local` by default; the engine may upgrade a hit to `claude` when the local Capo lane is busy and the Bank is open, and never when the Bank is closed. Critical jobs, `crew = claude` and trade floors still force Claude. Written into `config/underboss/priorities.md` (master data) and PROJECT.md §10.
+**Why:** Don's instruction; keeps P1 quality high and uses local capacity for the rest.
+**Undo:** `capo/crew_floor.py` and `priorities.md`.
+
+### D-004 · 2026-09-24 · The Bank is a switch, not a spend tracker
+**Decision:** no weekly spend accounting. The Bank is `open` or `closed` (family state). It closes automatically when a Claude-crew hit reports a usage/rate limit, reopens at the reset time if Claude Code reports one (else after a configurable cool-down), and Don can flip it (`borgata bank open|close`). Per-job `--max-budget-usd` caps stay. Hit costs are still recorded for visibility.
+**Why:** Don's plan is Enterprise with a weekly limit visible in Claude Code; he asked not to track it.
+**Undo:** replace the switch with a budget in `engine/rules.py`.
+
+### D-005 · 2026-09-24 · Parallel build with Opus agents; stacked PRs
+**Decision:** independent modules (Books, vetting, dossier wiki, Wire/Lookout/P1, associates/old jobs) are built by parallel Opus agents on their own worktrees and branches; Claude (the lead session) builds the engine and Consigliere, reviews every branch, renumbers migrations on integration, and lands work as stacked phase PRs for Don to merge in order. Nothing is merged by an agent.
+**Why:** Don allowed parallel agents; the core that carries guards, isolation and P1 stays with the lead.
+**Undo:** n/a (process).

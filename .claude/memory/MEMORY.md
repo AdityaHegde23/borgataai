@@ -1,2 +1,4 @@
 - [uv needs --system-certs](uv-system-certs.md) — PyPI TLS fails without it; export UV_SYSTEM_CERTS=1 for uv run too
 - [Personal GitHub repo](github-personal-account.md) — push/issues via .envrc token + GH_HOST=github.com, not the default work gh login
+- [Autonomy mandate](autonomy-mandate.md) — build all phases without check-ins; log own decisions in docs/DECISIONS.md
+- [Routing rules](borgata-routing-rules.md) — P1 Capos on Opus, P2-P4 mixed, weekly limit via Claude Code, Ollama keep-alive 10m
