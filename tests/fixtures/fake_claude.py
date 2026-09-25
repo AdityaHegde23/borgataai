@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """A stand-in for the `claude` CLI in tests. Never calls a model.
 
-Reads its mode from $HOME/.fake-claude/mode (success | error | garbage | sleep) and appends
-one JSON line per call to $HOME/.fake-claude/calls.jsonl with argv, env, cwd and stdin.
-In success mode it edits a file, commits it, and tries (and should fail) to write into
-every --add-dir folder.
+Reads its mode from $HOME/.fake-claude/mode (success | error | garbage | sleep | api_error |
+no_structured) and appends one JSON line per call to $HOME/.fake-claude/calls.jsonl with argv,
+env, cwd and stdin. Speaks stream-json: an init event, an optional rate_limit_event (from
+$HOME/.fake-claude/rate, a JSON rate_limit_info), then the result event. In success mode it
+edits a file, commits it, and tries (and should fail) to write into every --add-dir folder.
 """
 
 import json
@@ -43,6 +44,14 @@ with (state / "calls.jsonl").open("a") as f:
         + "\n"
     )
 
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+
+emit({"type": "system", "subtype": "init", "session_id": "sess-123"})
+if (state / "rate").exists():
+    emit({"type": "rate_limit_event", "rate_limit_info": json.loads((state / "rate").read_text())})
 if mode == "sleep":
     time.sleep(60)
 if mode == "garbage":
@@ -62,39 +71,37 @@ if mode == "api_error":  # what a local model that runs out of output tokens loo
     )
     sys.exit(0)
 if mode == "no_structured":
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}))
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
     sys.exit(0)
 if mode == "error":
-    print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
+    emit({"type": "result", "subtype": "error_during_execution", "is_error": True})
     sys.exit(1)
 
 pathlib.Path("capo_output.txt").write_text("work\n")
 git = ["git", "-c", "user.name=capo", "-c", "user.email=capo@example.com"]
 subprocess.run([*git, "add", "capo_output.txt"], check=True)
 subprocess.run([*git, "commit", "-q", "-m", "feat: do the job"], check=True)
-print(
-    json.dumps(
-        {
-            "type": "result",
-            "subtype": "success",
-            "is_error": False,
-            "session_id": "sess-123",
-            "total_cost_usd": 1.23,
-            "num_turns": 3,
-            "duration_ms": 1000,
-            "result": "done",
-            "usage": {
-                "input_tokens": 100,
-                "cache_creation_input_tokens": 10,
-                "cache_read_input_tokens": 1000,
-                "output_tokens": 50,
-            },
-            "permission_denials": [],
-            "structured_output": {
-                "status": "done",
-                "summary": "did the job",
-                "learnings": ["tests live in tests/"],
-            },
-        }
-    )
+emit(
+    {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "session_id": "sess-123",
+        "total_cost_usd": 1.23,
+        "num_turns": 3,
+        "duration_ms": 1000,
+        "result": "done",
+        "usage": {
+            "input_tokens": 100,
+            "cache_creation_input_tokens": 10,
+            "cache_read_input_tokens": 1000,
+            "output_tokens": 50,
+        },
+        "permission_denials": [],
+        "structured_output": {
+            "status": "done",
+            "summary": "did the job",
+            "learnings": ["tests live in tests/"],
+        },
+    }
 )

@@ -1,0 +1,441 @@
+"""The Underboss engine loop (§3.2, §9). Deterministic; NO LLM imports (a test enforces it).
+
+Each tick:
+1. heartbeat (for the Lookout)
+2. reconcile: `running` hits whose runner is gone are closed as lost, jobs requeued
+3. whispers: kill requests, lay low; other events mark the racket's Consigliere for a wake
+4. stall detection: kill hits with no output and no turf change for `stall_min`
+5. the Bank: reopen after its reset time
+6. racket rules: starvation boost, stale-racket kick-up
+7. dispatch (unless lying low): direct dispatch of ready jobs (D-007), then start queued
+   hits within the lanes, re-routing crews per the Bank and priority rules (D-002..D-004)
+
+Hits run in separate runner processes (D-006), so a tick never blocks on a model.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import cast
+
+import structlog
+
+from borgata import bank
+from borgata.capo import crew_floor
+from borgata.capo.dispatcher import (
+    OUTPUT,
+    DispatchError,
+    crew_for,
+    enqueue_capo,
+    finish_lost,
+    hit_dir_for,
+)
+from borgata.capo.runner import RUNNER_PID
+from borgata.config import Settings
+from borgata.db import family, kickups, ledger
+from borgata.db import hits as hits_repo
+from borgata.db import jobs as jobs_repo
+from borgata.db import rackets as rackets_repo
+from borgata.db.connection import connect
+from borgata.db.hits import Hit
+from borgata.db.tx import transaction
+from borgata.models import CrewName, Job, Racket
+from borgata.plugins.protocols import Trade
+from borgata.plugins.registry import Registry
+from borgata.underboss.engine import control, queue, rules
+
+log = structlog.get_logger(__name__)
+
+ACTOR = "underboss"
+HEARTBEAT = "underboss_heartbeat"
+RUNNER_GRACE_S = 120  # a claimed hit may take this long to write its runner pid
+WAKE_TYPES = frozenset(
+    {
+        "job_added",
+        "hit_finished",
+        "sitdown_answered",
+        "flag_changed",
+        "order",
+        "raw_added",
+        "wiki_edited",
+        "kickup",
+    }
+)
+
+Spawner = Callable[[Settings, str], int]
+
+
+def spawn_runner(settings: Settings, hit_id: str) -> int:
+    """Start `python -m borgata.capo.runner` for a hit in its own session; returns its pid."""
+    hit_dir = hit_dir_for(settings, hit_id)
+    hit_dir.mkdir(parents=True, exist_ok=True)
+    with (hit_dir / "runner.log").open("a") as out:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "borgata.capo.runner",
+                hit_id,
+                "--settings-json",
+                settings.model_dump_json(),
+            ],
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    return proc.pid
+
+
+@dataclass
+class TickReport:
+    started: list[str] = field(default_factory=list)
+    enqueued: list[str] = field(default_factory=list)
+    rerouted: list[str] = field(default_factory=list)
+    killed: list[str] = field(default_factory=list)
+    lost: list[str] = field(default_factory=list)
+    wakes: set[str] = field(default_factory=set)
+    whispers: int = 0
+
+
+class Engine:
+    def __init__(
+        self,
+        settings: Settings,
+        registry: Registry,
+        *,
+        spawn: Spawner = spawn_runner,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self.settings = settings
+        self.cfg = settings.engine
+        self.registry = registry
+        self.spawn = spawn
+        self.clock = clock
+
+    # ------------------------------------------------------------------ public
+
+    def tick(self, conn: sqlite3.Connection) -> TickReport:
+        now = self.clock()
+        report = TickReport()
+        with transaction(conn):
+            family.put(conn, HEARTBEAT, _iso(now))
+        self._reconcile(conn, now, report)
+        self._whispers(conn, report)
+        self._stalls(conn, now, report)
+        with transaction(conn):
+            bank.maybe_reopen(conn, now)
+        self._racket_rules(conn, now)
+        if not family.lying_low(conn):
+            if self.cfg.direct_dispatch:
+                self._direct_dispatch(conn, now, report)
+            self._start_queued(conn, now, report)
+        return report
+
+    def run(self, stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
+        conn = connect(self.settings.db_path)
+        log.info("engine_started", tick_s=self.cfg.tick_s)
+        try:
+            while not stop.is_set():
+                try:
+                    report = self.tick(conn)
+                    if report.started or report.killed or report.lost or report.enqueued:
+                        log.info("tick", **{k: v for k, v in vars(report).items() if v})
+                except Exception:
+                    log.exception("tick_failed")
+                stop.wait(self.cfg.tick_s)
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ steps
+
+    def _reconcile(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        for hit in hits_repo.with_status(conn, "running"):
+            if self._runner_alive(hit, now):
+                continue
+            with contextlib.suppress(ProcessLookupError, PermissionError, TypeError):
+                if hit.pid and _alive(hit.pid):
+                    os.killpg(hit.pid, 9)  # an orphaned claude whose runner died
+            finish_lost(conn, self.settings, self.registry, hit.id)
+            report.lost.append(hit.id)
+            log.warning("hit_lost", hit=hit.id)
+
+    def _runner_alive(self, hit: Hit, now: datetime) -> bool:
+        pid_file = hit_dir_for(self.settings, hit.id) / RUNNER_PID
+        if not pid_file.is_file():
+            started = _parse(hit.started_at) or now
+            return (now - started).total_seconds() < RUNNER_GRACE_S
+        try:
+            pid = int(pid_file.read_text().strip())
+        except ValueError:
+            return False
+        return _alive(pid, expect="borgata.capo.runner")
+
+    def _whispers(self, conn: sqlite3.Connection, report: TickReport) -> None:
+        rows = conn.execute(
+            "SELECT * FROM whispers WHERE consumed_at IS NULL ORDER BY id LIMIT 500"
+        ).fetchall()
+        for w in rows:
+            payload = _json(w["payload"])
+            hit_id = str(payload.get("hit") or "")
+            if w["type"] == "kill_hit" and hit_id:
+                if control.kill_hit(conn, self.settings, hit_id, "don", actor="don"):
+                    report.killed.append(hit_id)
+            elif w["type"] == "lay_low" and payload.get("on") and payload.get("now"):
+                report.killed += control.lay_low(
+                    conn, self.settings, on=True, now=True, actor="don"
+                )
+            elif w["type"] in WAKE_TYPES and w["racket_id"]:
+                report.wakes.add(w["racket_id"])
+        if rows:
+            with transaction(conn):
+                marks = ",".join("?" * len(rows))
+                conn.execute(
+                    f"UPDATE whispers SET consumed_at = ? WHERE id IN ({marks})",
+                    (_iso(self.clock()), *(w["id"] for w in rows)),
+                )
+                for racket_id in report.wakes:
+                    family.put(conn, f"consigliere_wake:{racket_id}", _iso(self.clock()))
+        report.whispers = len(rows)
+
+    def _stalls(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        for hit in hits_repo.with_status(conn, "running"):
+            if hit.role != "capo":
+                continue
+            if rules.stalled(self._last_activity(hit, now), now, self.cfg) and control.kill_hit(
+                conn, self.settings, hit.id, "stall", actor=ACTOR
+            ):
+                report.killed.append(hit.id)
+
+    def _last_activity(self, hit: Hit, now: datetime) -> datetime:
+        stamps = [_parse(hit.started_at) or now]
+        out = hit_dir_for(self.settings, hit.id) / OUTPUT
+        if out.exists():
+            stamps.append(_mtime(out))
+        if hit.turf_path:
+            stamps.append(_newest_file(Path(hit.turf_path)))
+        return max(stamps)
+
+    def _racket_rules(self, conn: sqlite3.Connection, now: datetime) -> None:
+        for racket in rackets_repo.list_all(conn):
+            if not racket.blessed or racket.status != "active":
+                continue
+            jobs = jobs_repo.list_for_racket(conn, racket.id)
+            ready = [j for j in jobs if j.status == "ready"]
+            oldest_ready = min((_parse(j.created_at) or now for j in ready), default=None)
+            if rules.starving(oldest_ready, now, self.cfg) and not queue.boosted(
+                conn, racket.id, now
+            ):
+                with transaction(conn):
+                    family.put(conn, f"boost:{racket.id}", _iso(now + timedelta(hours=2)))
+                    ledger.write(
+                        conn,
+                        ACTOR,
+                        "racket_boosted",
+                        racket_id=racket.id,
+                        detail={"reason": "starvation"},
+                    )
+            self._stale_check(conn, racket, jobs, now)
+
+    def _stale_check(
+        self, conn: sqlite3.Connection, racket: Racket, jobs: list[Job], now: datetime
+    ) -> None:
+        open_jobs = [j for j in jobs if j.status not in ("done", "cancelled")]
+        oldest_open = min((_parse(j.created_at) or now for j in open_jobs), default=None)
+        last = _parse(
+            conn.execute(
+                "SELECT last_progress_at FROM rackets WHERE id = ?", (racket.id,)
+            ).fetchone()[0]
+        )
+        if not rules.stale(
+            open_jobs=len(open_jobs),
+            last_progress=last,
+            oldest_open=oldest_open,
+            now=now,
+            cfg=self.cfg,
+        ):
+            return
+        key = f"stale_kicked:{racket.id}"
+        kicked = _parse(family.get(conn, key))
+        if kicked and now - kicked < timedelta(hours=self.cfg.stale_racket_h):
+            return
+        with transaction(conn):
+            family.put(conn, key, _iso(now))
+            kickups.add(
+                conn,
+                racket.id,
+                "risk",
+                "No progress for a day with open jobs.",
+                urgency="normal",
+                metrics={"open_jobs": len(open_jobs)},
+            )
+            ledger.write(conn, ACTOR, "racket_stale", racket_id=racket.id)
+
+    def _direct_dispatch(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        """Send ready jobs to Capos ourselves (D-007), no more than the lanes can start."""
+        running = [
+            h.crew
+            for h in hits_repo.with_status(conn, "running", "queued")
+            if h.role == "capo" and h.crew
+        ]
+        lanes = rules.capo_lanes(cast(list[CrewName], running), self.cfg)
+        if lanes.local <= 0 and lanes.claude <= 0:
+            return
+        candidates = self._ready_candidates(conn, now)
+        for racket, job in candidates:
+            trade = cast(Trade, self.registry.get("trades", racket.trade))
+            floor = crew_floor.floor(racket, job, trade)
+            if not lanes.free(floor):
+                continue
+            try:
+                queued = enqueue_capo(
+                    conn, self.settings, self.registry, job.id, floor, actor=ACTOR
+                )
+            except DispatchError:
+                continue
+            report.enqueued.append(queued.hit_id)
+            lanes = lanes.take(queued.crew)
+
+    def _ready_candidates(
+        self, conn: sqlite3.Connection, now: datetime
+    ) -> list[tuple[Racket, Job]]:
+        items: list[tuple[Racket, Job]] = []
+        boosted: set[str] = set()
+        for racket in rackets_repo.list_all(conn):
+            if not racket.blessed or racket.status != "active":
+                continue
+            if queue.boosted(conn, racket.id, now):
+                boosted.add(racket.id)
+            # Until the Consigliere triages (Phase 3), Don's backlog counts as ready (D-007).
+            for status in ("ready", "backlog"):
+                items += [(racket, j) for j in jobs_repo.list_for_racket(conn, racket.id, status)]
+        return queue.ordered(items, boosted)
+
+    def _start_queued(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        running = [
+            h.crew for h in hits_repo.with_status(conn, "running") if h.role == "capo" and h.crew
+        ]
+        lanes = rules.capo_lanes(cast(list[CrewName], running), self.cfg)
+        state = bank.state(conn)
+        for hit, racket, job in self._queued_in_order(conn, now):
+            trade = cast(Trade, self.registry.get("trades", racket.trade))
+            route = rules.route_queued(
+                crew=cast(CrewName, hit.crew),
+                floor=crew_floor.floor(racket, job, trade),
+                priority=racket.priority,
+                allow_escalation=racket.allow_escalation,
+                bank=state,
+                lanes=lanes,
+                waited_min=rules.waited_minutes(_queued_at(conn, hit, now), now),
+                cfg=self.cfg,
+            )
+            if route.changed:
+                model = crew_for(self.settings, self.registry, route.crew).model
+                with transaction(conn):
+                    if hits_repo.set_crew(conn, hit.id, route.crew, model):
+                        ledger.write(
+                            conn,
+                            ACTOR,
+                            "crew_rerouted",
+                            racket_id=racket.id,
+                            job_id=job.id,
+                            detail={"hit": hit.id, "from": hit.crew, "to": route.crew},
+                        )
+                        report.rerouted.append(hit.id)
+            if not route.start:
+                continue
+            with transaction(conn):
+                claimed = hits_repo.claim_start(conn, hit.id)
+            if not claimed:
+                continue
+            self.spawn(self.settings, hit.id)
+            report.started.append(hit.id)
+            lanes = lanes.take(route.crew)
+
+    def _queued_in_order(
+        self, conn: sqlite3.Connection, now: datetime
+    ) -> list[tuple[Hit, Racket, Job]]:
+        out: list[tuple[Hit, Racket, Job]] = []
+        boosted: set[str] = set()
+        for hit in hits_repo.with_status(conn, "queued"):
+            if hit.role != "capo" or not hit.job_id or not hit.racket_id:
+                continue
+            racket = rackets_repo.get(conn, hit.racket_id)
+            job = jobs_repo.get(conn, hit.job_id)
+            if racket is None or job is None or racket.status != "active":
+                continue
+            if queue.boosted(conn, racket.id, now):
+                boosted.add(racket.id)
+            out.append((hit, racket, job))
+        order = {
+            id(rj[1]): i for i, rj in enumerate(queue.ordered([(r, j) for _, r, j in out], boosted))
+        }
+        return sorted(out, key=lambda hrj: order[id(hrj[2])])
+
+
+# ---------------------------------------------------------------------- helpers
+
+
+def _queued_at(conn: sqlite3.Connection, hit: Hit, now: datetime) -> datetime:
+    row = conn.execute(
+        "SELECT ts FROM ledger WHERE action = 'capo_sent' AND detail LIKE ? ORDER BY id LIMIT 1",
+        (f'%"hit": "{hit.id}"%',),
+    ).fetchone()
+    return (_parse(row["ts"]) if row else None) or now
+
+
+def _alive(pid: int, expect: str | None = None) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    if expect is None:
+        return True
+    out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return expect in out.stdout  # guards against pid reuse after a reboot
+
+
+def _newest_file(root: Path) -> datetime:
+    newest = 0.0
+    if root.is_dir():
+        for path in root.rglob("*"):
+            if ".git" in path.parts:
+                continue
+            with contextlib.suppress(OSError):
+                newest = max(newest, path.stat().st_mtime)
+    return datetime.fromtimestamp(newest, UTC)
+
+
+def _mtime(path: Path) -> datetime:
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC)
+
+
+def _parse(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _iso(when: datetime) -> str:
+    return when.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _json(raw: str | None) -> dict[str, object]:
+    try:
+        value = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}

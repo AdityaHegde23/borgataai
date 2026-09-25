@@ -24,12 +24,27 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Why:** Don's instruction; keeps P1 quality high and uses local capacity for the rest.
 **Undo:** `capo/crew_floor.py` and `priorities.md`.
 
-### D-004 · 2026-09-24 · The Bank is a switch, not a spend tracker
-**Decision:** no weekly spend accounting. The Bank is `open` or `closed` (family state). It closes automatically when a Claude-crew hit reports a usage/rate limit, reopens at the reset time if Claude Code reports one (else after a configurable cool-down), and Don can flip it (`borgata bank open|close`). Per-job `--max-budget-usd` caps stay. Hit costs are still recorded for visibility.
-**Why:** Don's plan is Enterprise with a weekly limit visible in Claude Code; he asked not to track it.
-**Undo:** replace the switch with a budget in `engine/rules.py`.
+### D-004 · 2026-09-24 · The Bank reads Claude Code's own limit signal
+**Decision:** no spend accounting. Every Claude-crew hit runs with `--output-format stream-json`, whose `rate_limit_event` carries the plan's `seven_day` and `five_hour` utilization and `resetsAt`. The engine stores the latest reading (family `bank_usage`) and derives the Bank: **closed** when seven-day utilization ≥ 0.95, when a hit reports a limit rejection, or when Don closes it (`borgata bank close`); it reopens at `resetsAt` (or when Don opens it). P2–P4 hits may be **upgraded** to Claude only while seven-day utilization < 0.70, keeping the rest for P1. Per-job `--max-budget-usd` caps stay; hit costs are still recorded for visibility.
+**Why:** Don's plan is Enterprise with a weekly limit shown in Claude Code; he asked not to build tracking. Claude Code already reports it on every run (verified 2026-09-24: `seven_day` 0.82, `five_hour` 0.16).
+**Undo:** thresholds in `[engine]` (`bank_close_at`, `upgrade_ceiling`); logic in `underboss/engine/bank.py`.
 
 ### D-005 · 2026-09-24 · Parallel build with Opus agents; stacked PRs
 **Decision:** independent modules (Books, vetting, dossier wiki, Wire/Lookout/P1, associates/old jobs) are built by parallel Opus agents on their own worktrees and branches; Claude (the lead session) builds the engine and Consigliere, reviews every branch, renumbers migrations on integration, and lands work as stacked phase PRs for Don to merge in order. Nothing is merged by an agent.
 **Why:** Don allowed parallel agents; the core that carries guards, isolation and P1 stays with the lead.
 **Undo:** n/a (process).
+
+### D-006 · 2026-09-24 · Hits run in their own runner process; stream-json output
+**Decision:** the engine never runs a hit in-process. It claims a queued hit atomically and spawns `python -m borgata.capo.runner <hit>`, which launches `claude -p` in its own process group and records the result. Output is `stream-json`, so the output file grows as the Capo works; stall = no output and no turf file change for 10 min. Kills go through a kill-request file plus SIGKILL to the process group, so the runner records why (stall → `timeout`; Don → `killed`; lay low / lost → `killed` and the job goes back to `ready` without counting an attempt). After a crash or reboot, the engine reconciles: a `running` hit whose runner is gone is marked lost and its job requeued.
+**Why:** the engine can restart without killing hits, and state stays correct after a reboot (Phase 2 acceptance).
+**Undo:** n/a (structural).
+
+### D-007 · 2026-09-24 · Direct dispatch until the Consigliere exists
+**Decision:** `[engine] direct_dispatch = true` makes the engine itself send `ready` jobs (and Don's `backlog` jobs, since nothing triages them yet) of blessed, active rackets to Capos at the floor crew (the §8.2.4 fallback policy). Phase 3 switches the default to waking the Consigliere, which then decides.
+**Why:** lets Phase 2 be tested end to end before the Consigliere exists.
+**Undo:** the flag.
+
+### D-008 · 2026-09-24 · launchd plists are generated, not loaded
+**Decision:** `borgata launchd render` writes plists for the Underboss engine, Lookout, Books and the daily Recruiter check into `launchd/`; `borgata launchd install` copies them to `~/Library/LaunchAgents` and loads them. Nothing is installed automatically.
+**Why:** starting always-on daemons on Don's Mac is his call; everything is ready for one command.
+**Undo:** `borgata launchd uninstall`.

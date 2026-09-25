@@ -167,7 +167,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 | Lookout | launchd daemon, separate | Checks Underboss heartbeat; P1 if stale |
 | Recruiter | Library (enlist) + launchd daily check | `borgata enlist <path>`, `borgata recruit` |
 | Consigliere runtime | Invoked by the Underboss per tick | Short-lived; state in checkpoints |
-| Capo dispatcher | Invoked by the Underboss | Subprocess per hit with wall-clock timeout |
+| Capo dispatcher | Invoked by the Underboss | One runner process per hit (`python -m borgata.capo.runner`), which runs `claude -p` with a wall-clock timeout; the engine can restart without killing hits (DECISIONS D-006) |
 | The Books | FastAPI, launchd daemon | Kanban; reads/writes the same SQLite; SSE live updates |
 | The Wire | Library used by Underboss/Lookout | Notifier; channels are plugins |
 
@@ -641,12 +641,12 @@ If the model is unreachable, or returns invalid tool calls twice in a row, the s
 1. Create turf: `git worktree add <turf_root>/<racket>/<job> -b <branch_prefix><job-id> <base_branch>`. `turf_root` (default `~/.borgata/turf`) must be outside every git repo, or Claude Code would load a parent `CLAUDE.md`; the dispatcher refuses otherwise. A retry reuses the turf.
 2. Create the **hit folder** `data/hits/<hit-id>/`, outside the turf so nothing in it can end up in the racket's commits: `contract.md`, `mcp.json` (generated from the racket's associates), a **read-only snapshot of the dossier** (the real dossier can't be changed whatever the Capo's tools allow; removed after the hit), `output.json`, `stderr.log`.
 3. Ask the chosen crew plugin for its explicit environment and args (§6.4).
-4. Launch, with the contract on stdin (variadic flags such as `--add-dir` would swallow a positional prompt):
+4. Launch (from the hit's runner process), with the contract on stdin (variadic flags such as `--add-dir` would swallow a positional prompt):
 
 ```bash
 claude -p < "$HIT/contract.md" \
   --model "$MODEL" \
-  --output-format json \
+  --output-format stream-json --verbose \   # progress for stall detection; the last event is the result
   --permission-mode acceptEdits \
   --setting-sources project \         # the racket's own settings; not Don's user-level rules
   --allowedTools "Read Edit Write Glob Grep Bash(git *) Bash(pytest *) ..." \
@@ -749,17 +749,21 @@ All values configurable in `config/borgata.toml`.
 
 | Rule | Default | Action |
 |---|---|---|
-| Engine tick | 60 s | Consume whispers, dispatch, check timers |
+| Engine tick | 10 s | Heartbeat, reconcile lost hits, consume whispers, stall checks, Bank, dispatch |
 | Underboss agent scheduled tick | every 4 h, plus events (§8.9) | Wake the agent |
-| Max concurrent Capo hits, local crew | 2 | Queue the rest (model contention) |
+| Max concurrent Capo hits, local crew | 1 | Queue the rest (one GPU; D-002) |
+| Local agent lane (Consigliere/Underboss ticks on the local crew) | 1 | Runs alongside the local Capo in Ollama's second slot (D-002) |
 | Max concurrent Capo hits, Claude crew | 3 | Queue the rest |
 | Max concurrent Consigliere ticks | 2 | Queue the rest |
 | Capo wall-clock limit | 45 min | Kill, mark `timeout`, count as failed attempt |
-| Stall detection | no output or file change for 10 min | Kill, mark `timeout` |
+| Stall detection | no stream-json output and no turf file change for 10 min | Kill, mark `timeout` |
+| Reconcile (every tick) | `running` hit whose runner process is gone (crash, reboot) | Mark `killed` (lost), job back to `ready`, no attempt counted |
+| Upgrade | P2–P4 local hit queued > 20 min while the local lane is busy | Move to Claude if the Bank is open, weekly use < 70% and escalation allowed (D-003) |
+| Direct dispatch (until Phase 3) | `direct_dispatch = true` | Engine sends ready/backlog jobs itself at the floor crew (D-007) |
 | Consigliere scheduled tick | every 2 h per blessed racket | Also woken by whispers |
 | Starvation guard | ready jobs not dispatched for 6 h | Boost racket in the queue |
 | Stale racket | no progress for 24 h with open jobs | Kick up `risk` |
-| The Bank (Claude daily budget) | configurable (USD) | When empty: local only, kick up, P1 if P1 jobs pending |
+| The Bank (Claude weekly allowance) | Claude Code's own `rate_limit_event` (seven-day utilization, reset time) | Closed at ≥ 95% or on a limit rejection; reopens at the reset. While closed: no upgrades, optional Claude work runs locally, Claude-floor work waits; P1 if P1 work is waiting (D-004) |
 | Lay low (global pause) | `borgata lay-low` or Books toggle | Stop dispatch; running hits finish, or are killed with `--now` |
 | Racket pause | Books toggle or Underboss decision | No new work for that racket |
 
@@ -774,13 +778,14 @@ Code computes the **crew floor** for every hit. The Consigliere may request a st
 | Situation | Crew floor |
 |---|---|
 | Default | Local |
+| Racket priority P1 | Claude (Opus) — `config/underboss/priorities.md` (D-003) |
 | Racket `crew = claude` | Claude  |
 | Job `critical = 1` | Claude  |
 | Trade `crew_floor` returns claude (e.g. architecture or shared-schema paths) | Claude  |
 | Trade `sitdown_triggers` match the diff | Sit-down required before PR |
 | Local crew failed vetting `capo_retries_local` times | Claude if `allow_escalation`, else `blocked` |
 | Claude crew failed twice | `blocked` → sit-down; P1 if job is critical |
-| Bank empty | Local only; Claude-floor jobs wait in queue |
+| Bank closed (D-004) | Optional Claude requests run locally; Claude-floor jobs wait in the queue |
 
 **Example (adf_dacpac trade):** changes under shared-schema paths or ADF triggers set the floor to Claude *and* require a sit-down before PR.
 
@@ -1099,7 +1104,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 | Vetting | Deterministic verification steps a job must pass |
 | Omertà | The mandatory secret-scan vetting step |
 | Old jobs | Pattern retrieval over similar past work |
-| The Bank | Claude daily budget |
+| The Bank | Whether Claude-crew work may run, from Claude Code's weekly-limit signal |
 | Lay low | Global pause / kill switch |
 | Tick | One bounded unit of Consigliere work between checkpoints |
 | Crew floor | Minimum crew code requires for a hit |

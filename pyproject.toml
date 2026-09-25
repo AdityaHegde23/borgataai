@@ -46,7 +46,7 @@ packages = ["src/borgata"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-extend-exclude = ["docs"]  # the spec's code sketches are illustrative
+extend-exclude = ["docs", ".claude"]  # spec sketches; agent worktrees
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
