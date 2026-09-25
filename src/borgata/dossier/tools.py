@@ -36,6 +36,7 @@ from borgata.dossier.pages import is_page_name
 from borgata.dossier.raw import RawFile, RawText
 from borgata.dossier.search import Neighbors, PageText, SearchHit
 from borgata.dossier.write import WriteResult
+from borgata.embeddings import Embedder
 
 
 class DossierTools:
@@ -50,6 +51,7 @@ class DossierTools:
         *,
         actor: str,
         settings: DossierSettings | None = None,
+        embedder: Embedder | None = None,
     ) -> None:
         check_namespace(namespace)
         if dossier_dir.name != folder_name(namespace):
@@ -61,17 +63,27 @@ class DossierTools:
         self._scanner = scanner
         self._actor = actor
         self._settings = settings or DossierSettings()
+        self._embedder = embedder  # None: lexical only; else hybrid search and page vectors
 
     @property
     def namespace(self) -> str:
         return self._namespace
 
+    @property
+    def embedder(self) -> Embedder | None:
+        """The embedder for hybrid search, or None (lexical only)."""
+        return self._embedder
+
     # -- query -----------------------------------------------------------------------------
 
     def search(self, query: str, limit: int | None = None) -> list[SearchHit]:
-        """`search_dossier(query)`: BM25-ranked pages with snippets."""
+        """`search_dossier(query)`: BM25 (or hybrid, with an embedder) ranked pages."""
         return _search.search(
-            self._conn, self._namespace, query, limit or self._settings.search_limit
+            self._conn,
+            self._namespace,
+            query,
+            limit or self._settings.search_limit,
+            embedder=self._embedder,
         )
 
     def read_page(self, page: str) -> PageText:
@@ -125,6 +137,7 @@ class DossierTools:
                 kind=kind,
                 summary=summary,
                 max_chars=self._settings.page_max_chars,
+                embedder=self._embedder,
             ),
         )
 
@@ -152,11 +165,15 @@ class DossierTools:
 
     def sync(self) -> list[str]:
         """Pick up hand edits (Don's) in the derived index; call at muster."""
-        return _index.sync(self._conn, self._namespace, self._wiki, actor=self._actor)
+        return _index.sync(
+            self._conn, self._namespace, self._wiki, actor=self._actor, embedder=self._embedder
+        )
 
     def rebuild(self) -> int:
         """Recreate this namespace's derived index from the files."""
-        return _index.rebuild(self._conn, self._namespace, self._wiki, actor=self._actor)
+        return _index.rebuild(
+            self._conn, self._namespace, self._wiki, actor=self._actor, embedder=self._embedder
+        )
 
     def _guarded[T](self, refused: str, detail: dict[str, Any], call: Callable[[], T]) -> T:
         try:

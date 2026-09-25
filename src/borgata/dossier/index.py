@@ -1,8 +1,13 @@
-"""The derived dossier index in SQLite: pages, links, FTS5 (§7.4).
+"""The derived dossier index in SQLite: pages, links, FTS5, vectors (§7.4).
 
 The markdown is the source of truth. `rebuild` recreates a namespace's rows from the files;
 `reindex_page` refreshes one page after a write. Both join the caller's transaction if one
 is open. Only the namespace given is ever touched.
+
+Given an embedder, each also (re)embeds the namespace's pages whose vector is missing or
+stale (`vectors.embed_pending`), after the lexical rows are in. That step never raises, so a
+down embedder leaves search lexical and is retried on the next call. Vectors of removed or
+changed pages are dropped with or without an embedder.
 """
 
 from __future__ import annotations
@@ -13,22 +18,32 @@ from pathlib import Path
 import structlog
 
 from borgata.db import ledger
+from borgata.dossier import vectors
 from borgata.dossier.namespace import check_namespace, ensure_tx, racket_id_of
 from borgata.dossier.pages import Page, page_path, parse_page, read_pages
+from borgata.embeddings import Embedder
 
 log = structlog.get_logger(__name__)
 
 
 def rebuild(
-    conn: sqlite3.Connection, namespace: str, wiki_dir: Path, *, actor: str = "underboss"
+    conn: sqlite3.Connection,
+    namespace: str,
+    wiki_dir: Path,
+    *,
+    actor: str = "underboss",
+    embedder: Embedder | None = None,
 ) -> int:
-    """Drop and recreate the namespace's index from `wiki_dir`. Idempotent. Returns pages."""
+    """Drop and recreate the namespace's index from `wiki_dir`. Idempotent. Returns pages.
+
+    Vectors of unchanged pages are kept (they are keyed by content sha)."""
     check_namespace(namespace)
     pages = read_pages(wiki_dir)
     with ensure_tx(conn):
         _delete_namespace(conn, namespace)
         for page in pages.values():
             _insert(conn, namespace, page)
+        vectors.prune(conn, namespace)
         ledger.write(
             conn,
             actor,
@@ -36,15 +51,30 @@ def rebuild(
             racket_id=racket_id_of(namespace),
             detail={"namespace": namespace, "pages": len(pages)},
         )
+    _embed(conn, namespace, embedder)
     log.info("dossier_rebuilt", namespace=namespace, pages=len(pages))
     return len(pages)
 
 
-def reindex_page(conn: sqlite3.Connection, namespace: str, wiki_dir: Path, page: str) -> bool:
+def reindex_page(
+    conn: sqlite3.Connection,
+    namespace: str,
+    wiki_dir: Path,
+    page: str,
+    *,
+    embedder: Embedder | None = None,
+) -> bool:
     """Refresh one page's rows from its file (removing them if the file is gone).
 
-    Returns True if anything changed. Unchanged content (same sha) is a no-op.
+    Returns True if anything changed. Unchanged content (same sha) is a no-op for the
+    lexical rows; with an embedder, pending vectors are still caught up.
     """
+    changed = _reindex(conn, namespace, wiki_dir, page)
+    _embed(conn, namespace, embedder)
+    return changed
+
+
+def _reindex(conn: sqlite3.Connection, namespace: str, wiki_dir: Path, page: str) -> bool:
     check_namespace(namespace)
     path = page_path(wiki_dir, page)
     parsed = parse_page(page, path.read_text(errors="replace")) if path.is_file() else None
@@ -63,7 +93,12 @@ def reindex_page(conn: sqlite3.Connection, namespace: str, wiki_dir: Path, page:
 
 
 def sync(
-    conn: sqlite3.Connection, namespace: str, wiki_dir: Path, *, actor: str = "underboss"
+    conn: sqlite3.Connection,
+    namespace: str,
+    wiki_dir: Path,
+    *,
+    actor: str = "underboss",
+    embedder: Embedder | None = None,
 ) -> list[str]:
     """Incremental rebuild: reindex pages whose content changed (e.g. Don's hand edits)
     and drop rows for deleted files. Ledgered only when something changed."""
@@ -72,7 +107,7 @@ def sync(
     changed: list[str] = []
     with ensure_tx(conn):
         for page in sorted(on_disk | set(page_names(conn, namespace))):
-            if reindex_page(conn, namespace, wiki_dir, page):
+            if _reindex(conn, namespace, wiki_dir, page):
                 changed.append(page)
         if changed:
             ledger.write(
@@ -82,6 +117,7 @@ def sync(
                 racket_id=racket_id_of(namespace),
                 detail={"namespace": namespace, "pages": len(changed)},
             )
+    _embed(conn, namespace, embedder)
     return changed
 
 
@@ -90,6 +126,11 @@ def page_names(conn: sqlite3.Connection, namespace: str) -> list[str]:
         "SELECT page FROM dossier_pages WHERE namespace = ? ORDER BY page", (namespace,)
     )
     return [r["page"] for r in rows]
+
+
+def _embed(conn: sqlite3.Connection, namespace: str, embedder: Embedder | None) -> None:
+    if embedder is not None:
+        vectors.embed_pending(conn, namespace, embedder)
 
 
 def _insert(conn: sqlite3.Connection, namespace: str, page: Page) -> None:
@@ -122,6 +163,7 @@ def _delete_page(conn: sqlite3.Connection, namespace: str, page: str) -> None:
     for table, column in (("dossier_pages", "page"), ("dossier_links", "src")):
         conn.execute(f"DELETE FROM {table} WHERE namespace = ? AND {column} = ?", (namespace, page))
     conn.execute("DELETE FROM dossier_fts WHERE namespace = ? AND page = ?", (namespace, page))
+    vectors.delete_page(conn, namespace, page)  # its content changed or it is gone
 
 
 def _delete_namespace(conn: sqlite3.Connection, namespace: str) -> None:
