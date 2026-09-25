@@ -199,8 +199,10 @@ class Trade(Protocol):
 
 class Crew(Protocol):
     name: CrewName                                    # "local" | "claude"
-    def build_env(self) -> dict[str, str]: ...        # explicit, never inherited
+    model: str
+    def build_env(self, source: Mapping[str, str] | None = None) -> dict[str, str]: ...  # allowlist only
     def claude_args(self, budget_usd: float | None) -> list[str]: ...
+    def cost_usd(self, result: Mapping[str, Any]) -> float: ...  # real cost; local = 0
 
 class Front(Protocol):
     name: str
@@ -636,28 +638,32 @@ If the model is unreachable, or returns invalid tool calls twice in a row, the s
 
 ### 8.3 Capo hit
 
-1. Create turf: `git worktree add <turf_root>/<racket>/<job> -b <branch_prefix><job-id> <base_branch>`.
-2. Write the contract to `<turf>/.borgata/contract.md`.
-3. Generate `<turf>/.borgata/generated/mcp.json` from the racket's associates.
-4. Ask the chosen crew plugin for its explicit environment and args (§6.4).
-5. Launch:
+1. Create turf: `git worktree add <turf_root>/<racket>/<job> -b <branch_prefix><job-id> <base_branch>`. `turf_root` (default `~/.borgata/turf`) must be outside every git repo, or Claude Code would load a parent `CLAUDE.md`; the dispatcher refuses otherwise. A retry reuses the turf.
+2. Create the **hit folder** `data/hits/<hit-id>/`, outside the turf so nothing in it can end up in the racket's commits: `contract.md`, `mcp.json` (generated from the racket's associates), a **read-only snapshot of the dossier** (the real dossier can't be changed whatever the Capo's tools allow; removed after the hit), `output.json`, `stderr.log`.
+3. Ask the chosen crew plugin for its explicit environment and args (§6.4).
+4. Launch, with the contract on stdin (variadic flags such as `--add-dir` would swallow a positional prompt):
 
 ```bash
-claude -p "$(cat .borgata/contract.md)" \
+claude -p < "$HIT/contract.md" \
   --model "$MODEL" \
   --output-format json \
   --permission-mode acceptEdits \
+  --setting-sources project \         # the racket's own settings; not Don's user-level rules
   --allowedTools "Read Edit Write Glob Grep Bash(git *) Bash(pytest *) ..." \
   --disallowedTools "Bash(git push *) Bash(curl *) Bash(rm -rf *)" \
-  --mcp-config .borgata/generated/mcp.json --strict-mcp-config \
-  --add-dir "$DOSSIER"                # read-only: Edit/Write under it are denied
+  --mcp-config "$HIT/mcp.json" --strict-mcp-config \
+  --add-dir "$HIT/dossier" \          # read-only snapshot
   --append-system-prompt "$(cat <borgata>/config/capo/system.md)" \
+  --json-schema '{status, summary, learnings}' \
   --max-budget-usd "$BUDGET"          # Claude crew only
 ```
 
-6. The Underboss enforces the wall-clock timeout and stall detection on the subprocess (§9).
-7. On exit: store `session_id`, tokens, cost and structured result (including `learnings`) in `hits`; whisper `hit_finished`.
+5. The Underboss enforces the wall-clock timeout and stall detection on the subprocess (§9).
+6. On exit: store `session_id`, tokens, cost and structured result (including `learnings`) in `hits`; whisper `hit_finished`.
+7. The job moves to `vetting` if the hit succeeded, else `failed`; both count as an attempt.
 8. Turf is kept until the job reaches `done` or `cancelled`, then removed.
+
+Before launching, code checks that the racket is blessed and active, the family isn't lying low, and the job is open, and clamps the requested crew to the floor (§10). Don's manual `borgata send capo` may start a `backlog` job; the engine only takes `ready` ones.
 
 **Never** use `--dangerously-skip-permissions`. Per-racket additions come from `capo_tools` in the manifest and are merged with the defaults in `config/capo/tools.toml`. Verify flags against `claude --help` for the installed version.
 
@@ -877,6 +883,7 @@ borgata/
 │   │   └── prompts/               # system.md, contract.md
 │   ├── capo/
 │   │   ├── system.md              # appended system prompt for every Capo
+│   │   ├── contract.md            # contract template
 │   │   └── tools.toml             # default allow/deny lists
 │   └── modelfiles/
 │       ├── borgata-capo.Modelfile
@@ -919,6 +926,7 @@ borgata/
 │   ├── capo/
 │   │   ├── dispatcher.py
 │   │   ├── turf.py                # git worktrees
+│   │   ├── crew_floor.py          # §10 floor + clamp (shared with the Consigliere's guards)
 │   │   └── contract.py
 │   ├── vetting/
 │   │   ├── runner.py
@@ -1037,6 +1045,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 ## 19. Open questions and things to verify
 
 - [x] Local model: `qwen3.8:27b` (installed). Smoke test 2026-09-24: headless Claude Code through Ollama's Anthropic endpoint fixed a one-line bug and added a function correctly in ~95 s, ~75 s of it prompt processing (~22k-token system prompt).
+- [x] Headless result shape (Claude Code 2.1.282): `--json-schema` works on the local crew too (`structured_output`); `total_cost_usd` is an estimate for local models (`costBasis: unknown`), so the local crew reports 0.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
 - [ ] Real memory headroom: `num_ctx` and `NUM_PARALLEL` for `qwen3.8:27b` with 2 concurrent local hits plus agent ticks.

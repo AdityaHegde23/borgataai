@@ -6,7 +6,7 @@ allow = [
   "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)",
   "Bash(git add*)", "Bash(git commit*)", "Bash(git mv*)", "Bash(git rm*)",
   "Bash(ls*)", "Bash(pwd)", "Bash(cat*)", "Bash(head*)", "Bash(tail*)", "Bash(wc*)",
-  "Bash(pytest*)", "Bash(python -m pytest*)", "Bash(uv run*)", "Bash(npm test*)", "Bash(npm run*)",
+  "Bash(pytest*)", "Bash(python -m pytest*)", "Bash(python3 -m pytest*)", "Bash(uv run*)", "Bash(npm test*)", "Bash(npm run*)",
 ]
 
 deny = [
