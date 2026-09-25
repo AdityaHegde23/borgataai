@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Refused{% endblock %}
+{% block content %}
+<section class="panel error">
+  <h1>That can't be done</h1>
+  <p>{{ message }}</p>
+  <p><a href="javascript:history.back()">Go back</a> · <a href="/">Board</a></p>
+</section>
+{% endblock %}

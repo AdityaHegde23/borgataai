@@ -79,6 +79,17 @@ class VettingSettings(BaseModel):
     output_chars: int = 4000  # per-step output kept in the report (the tail)
 
 
+class BooksSettings(BaseModel):
+    """The Books web app (§13). Always bound to 127.0.0.1; the host is not configurable."""
+
+    port: int = 8765
+    sse_poll_s: float = 2.0  # how often /events checks the ledger for changes
+    upload_max_mb: int = 50  # per file dropped into a dossier's raw/
+    tick_log_page_size: int = 50
+    # How path links open on your machine; {path} is the absolute path.
+    editor_url: str = "vscode://file{path}"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
@@ -99,6 +110,7 @@ class Settings(BaseSettings):
     crews: CrewSettings = CrewSettings()
     engine: EngineSettings = EngineSettings()
     vetting: VettingSettings = VettingSettings()
+    books: BooksSettings = BooksSettings()
 
     @classmethod
     def settings_customise_sources(

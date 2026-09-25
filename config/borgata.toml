@@ -49,3 +49,9 @@ gitleaks_bin = "gitleaks"          # on PATH or absolute; if missing, Omertà fa
 omerta_timeout_s = 300
 cmd_timeout_min = 20               # per command step (trade and manifest `vetting:`)
 output_chars = 4000                # per-step output kept in the report (the tail)
+[books]                            # the Books web app; always bound to 127.0.0.1
+port = 8765
+sse_poll_s = 2.0                   # how often live pages check the ledger for changes
+upload_max_mb = 50                 # per file dropped into a dossier's raw/
+tick_log_page_size = 50
+editor_url = "vscode://file{path}" # how path links open; {path} is the absolute path
