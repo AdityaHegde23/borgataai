@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -13,7 +13,8 @@ import typer
 from borgata import log
 from borgata.capo.dispatcher import DispatchError, send_capo
 from borgata.config import Settings, load_settings
-from borgata.db import ledger
+from borgata.db import jobs as jobs_repo
+from borgata.db import ledger, whispers
 from borgata.db import rackets as rackets_repo
 from borgata.db.connection import connect
 from borgata.db.migrate import MigrationError, current_version, discover, migrate
@@ -26,6 +27,8 @@ db_app = typer.Typer(help="Database commands.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
 send_app = typer.Typer(help="Send agents to work.", no_args_is_help=True)
 app.add_typer(send_app, name="send")
+job_app = typer.Typer(help="Job commands.", no_args_is_help=True)
+app.add_typer(job_app, name="job")
 
 
 @app.callback()
@@ -175,9 +178,7 @@ def roll_call() -> None:
         )
         for r in rackets
     ]
-    widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
-    for row in rows:
-        typer.echo("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    _table(rows[0], rows[1:])
 
 
 def _counts(conn: sqlite3.Connection, sql: str) -> dict[str, int]:
@@ -215,3 +216,62 @@ def send_capo_cmd(
             typer.echo(f"learned  {learning}")
     if out.status != "succeeded":
         raise typer.Exit(code=1)
+
+
+@job_app.command("add")
+def job_add(
+    racket_id: str,
+    title: str,
+    description: Annotated[str | None, typer.Option(help="What needs doing, in detail.")] = None,
+    priority: Annotated[int, typer.Option(min=1, max=5, help="1 = highest.")] = 3,
+    critical: Annotated[bool, typer.Option(help="Forces the Claude crew.")] = False,
+) -> None:
+    """Add a job to a racket (until the Books exist)."""
+    with _db(_settings()) as conn, transaction(conn):
+        racket = rackets_repo.get(conn, racket_id)
+        if racket is None:
+            raise _fail(f"no racket {racket_id!r}")
+        if racket.status == "archived":
+            raise _fail(f"racket {racket_id!r} is archived")
+        job = jobs_repo.create(
+            conn, racket_id, title, description=description, priority=priority, critical=critical
+        )
+        ledger.write(conn, "don", "job_added", racket_id=racket_id, job_id=job.id)
+        whispers.add(conn, "job_added", racket_id=racket_id, job_id=job.id)
+    typer.echo(f"added {job.id} to {racket_id}: {title}")
+
+
+@job_app.command("list")
+def job_list(
+    racket_id: str,
+    status: Annotated[str | None, typer.Option(help="Only jobs in this status.")] = None,
+) -> None:
+    """List a racket's jobs."""
+    with _db(_settings()) as conn:
+        if rackets_repo.get(conn, racket_id) is None:
+            raise _fail(f"no racket {racket_id!r}")
+        jobs = jobs_repo.list_for_racket(conn, racket_id, status)  # type: ignore[arg-type]
+    if not jobs:
+        typer.echo(f"no jobs for {racket_id}")
+        return
+    _table(
+        ("JOB", "PRI", "CRIT", "STATUS", "ATTEMPTS", "TITLE"),
+        [
+            (
+                j.id,
+                str(j.priority),
+                "yes" if j.critical else "no",
+                j.status,
+                str(j.attempts),
+                j.title,
+            )
+            for j in jobs
+        ],
+    )
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
+    table: list[Sequence[str]] = [header, *rows]
+    widths = [max(len(row[i]) for row in table) for i in range(len(header))]
+    for row in table:
+        typer.echo("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())

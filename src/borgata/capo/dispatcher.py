@@ -215,7 +215,11 @@ def _launch(
         return "failed", f"exit {proc.returncode}; no JSON result", {}
     raw = cast(dict[str, Any], raw)
     if proc.returncode != 0 or raw.get("is_error") or raw.get("subtype") != "success":
-        return "failed", f"exit {proc.returncode}; {raw.get('subtype', 'error')}", raw
+        detail = raw.get("terminal_reason") or raw.get("subtype") or "error"
+        return "failed", f"exit {proc.returncode}; {detail}", raw
+    if not isinstance(raw.get("structured_output"), dict):
+        # e.g. a local model that ran out of output tokens: "success" with no real result
+        return "failed", "no structured result", raw
     return "succeeded", "completed", raw
 
 

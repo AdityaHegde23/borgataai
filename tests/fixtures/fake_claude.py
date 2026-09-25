@@ -48,6 +48,22 @@ if mode == "sleep":
 if mode == "garbage":
     print("this is not json")
     sys.exit(0)
+if mode == "api_error":  # what a local model that runs out of output tokens looks like
+    print(
+        json.dumps(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "terminal_reason": "api_error",
+                "result": "API Error: exceeded 32000",
+            }
+        )
+    )
+    sys.exit(0)
+if mode == "no_structured":
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}))
+    sys.exit(0)
 if mode == "error":
     print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
     sys.exit(1)

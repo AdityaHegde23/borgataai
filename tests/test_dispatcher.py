@@ -177,7 +177,13 @@ def test_crew_floor_raises_a_critical_job_to_claude(family: Family) -> None:
 
 
 @pytest.mark.parametrize(
-    ("mode", "reason"), [("error", "error_during_execution"), ("garbage", "no JSON result")]
+    ("mode", "reason"),
+    [
+        ("error", "error_during_execution"),
+        ("garbage", "no JSON result"),
+        ("api_error", "api_error"),
+        ("no_structured", "no structured result"),
+    ],
 )
 def test_failed_hits_fail_the_job(family: Family, mode: str, reason: str) -> None:
     family.mode(mode)

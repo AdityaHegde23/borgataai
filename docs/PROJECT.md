@@ -1046,6 +1046,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 
 - [x] Local model: `qwen3.8:27b` (installed). Smoke test 2026-09-24: headless Claude Code through Ollama's Anthropic endpoint fixed a one-line bug and added a function correctly in ~95 s, ~75 s of it prompt processing (~22k-token system prompt).
 - [x] Headless result shape (Claude Code 2.1.282): `--json-schema` works on the local crew too (`structured_output`); `total_cost_usd` is an estimate for local models (`costBasis: unknown`), so the local crew reports 0.
+- Data point 2026-09-24: a dev job delegated to `qwen3.8:27b` (two CLI commands + tests) ran 14 turns / 9 min and died on `response exceeded the 32000 output token maximum` with no changes. Claude Code reported `subtype: success` with `is_error: true`, so the dispatcher treats a hit as succeeded only with `is_error` false and a structured result.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
 - [ ] Real memory headroom: `num_ctx` and `NUM_PARALLEL` for `qwen3.8:27b` with 2 concurrent local hits plus agent ticks.
