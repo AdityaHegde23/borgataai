@@ -1,0 +1,139 @@
+"""Racket manifest: `<racket>/.borgata/racket.yaml` schema and loader (docs/PROJECT.md §7.1).
+
+The manifest seeds the database at recruitment; after that the database is authoritative.
+Plugin names are checked against the registry by the Recruiter, not here.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path, PurePosixPath
+from typing import Annotated, Literal
+
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
+
+MANIFEST_RELPATH = Path(".borgata") / "racket.yaml"
+
+Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
+PluginName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_]{0,63}$")]
+Crew = Literal["local", "claude"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def _relative_path(value: str) -> str:
+    """Manifest paths are relative to the racket root and may not climb out of it."""
+    p = PurePosixPath(value)
+    if p.is_absolute() or value.startswith("~") or ".." in p.parts:
+        raise ValueError(f"path must be relative to the racket root: {value!r}")
+    return value
+
+
+class Paths(_Strict):
+    context: str = ".borgata/context.md"
+    rules: str = ".borgata/rules.md"
+    dossier: str = ".borgata/dossier/"
+
+    @field_validator("context", "rules", "dossier")
+    @classmethod
+    def _relative(cls, v: str) -> str:
+        return _relative_path(v)
+
+
+class Git(_Strict):
+    base_branch: Annotated[str, StringConstraints(min_length=1)]
+    branch_prefix: str = "agent/"
+
+
+class VettingCmd(_Strict):
+    name: PluginName
+    cmd: Annotated[str, StringConstraints(min_length=1)]
+
+
+class CapoTools(_Strict):
+    allow: list[str] = []
+    deny: list[str] = []
+
+
+class Limits(_Strict):
+    """Unset fields fall back to the family defaults in config/borgata.toml."""
+
+    capo_wall_clock_min: Annotated[int, Field(gt=0)] | None = None
+    capo_retries_local: Annotated[int, Field(ge=0)] | None = None
+    claude_budget_usd_per_job: Annotated[float, Field(ge=0)] | None = None
+    consigliere_steps_per_tick: Annotated[int, Field(gt=0)] | None = None
+
+
+class OldJobs(_Strict):
+    sources: list[str] = []
+
+    @field_validator("sources")
+    @classmethod
+    def _relative(cls, v: list[str]) -> list[str]:
+        return [_relative_path(s) for s in v]
+
+
+class Manifest(_Strict):
+    id: Slug
+    name: Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
+    trade: PluginName
+    front: PluginName
+    git: Git
+    description: str | None = None
+    priority: Literal["P1", "P2", "P3", "P4"] = "P3"
+    blessed: bool = False  # ignored at recruitment: new rackets are always unblessed
+    crew: Crew = "local"
+    consigliere_crew: Crew = "local"
+    allow_escalation: bool = True
+    deadline: date | None = None
+    paths: Paths = Paths()
+    associates: list[PluginName] = []
+    vetting: list[VettingCmd] = []
+    capo_tools: CapoTools = CapoTools()
+    limits: Limits = Limits()
+    old_jobs: OldJobs = OldJobs()
+
+    def settings_json(self) -> dict[str, object]:
+        """The `rackets.settings` JSON column: git, vetting, capo_tools, limits, old_jobs."""
+        return self.model_dump(
+            mode="json",
+            include={"git", "vetting", "capo_tools", "limits", "old_jobs"},
+            exclude_none=True,
+        )
+
+
+class ManifestError(Exception):
+    def __init__(self, path: Path, problems: list[str]) -> None:
+        self.path = path
+        self.problems = problems
+        super().__init__(f"{path}: " + "; ".join(problems))
+
+
+def load_manifest(path: Path) -> Manifest:
+    """Parse and validate one manifest file. Raises ManifestError with readable problems."""
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ManifestError(path, [f"unreadable: {exc}"]) from exc
+    except yaml.YAMLError as exc:
+        raise ManifestError(path, [f"invalid YAML: {exc}"]) from exc
+    if not isinstance(data, dict):
+        raise ManifestError(path, ["manifest must be a YAML mapping"])
+    try:
+        return Manifest.model_validate(data)
+    except ValidationError as exc:
+        problems = [
+            f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}"
+            for err in exc.errors()
+        ]
+        raise ManifestError(path, problems) from exc

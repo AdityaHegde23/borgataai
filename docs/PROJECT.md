@@ -202,12 +202,20 @@ class Crew(Protocol):
     def claude_args(self, budget_usd: float | None) -> list[str]: ...
 
 class Front(Protocol):
+    name: str
     def open_pr(self, repo: Path, branch: str, base: str, title: str, body: str) -> str: ...
     def pr_state(self, pr_url: str) -> PrState: ...
 
 class WireChannel(Protocol):
+    name: str
     def send(self, message: str, *, urgent: bool) -> bool: ...
+
+class VettingStep(Protocol):
+    name: str
+    def run(self, turf: Path, spec: VettingStepSpec) -> VettingResult: ...
 ```
+
+Value types (`VettingStepSpec`, `VettingResult`, `PrState`) live in `protocols.py`; `Racket`, `Job` and `CrewName` in `borgata/models.py`. The registry refers to built-ins by dotted path and imports them lazily; listing plugin names never imports third-party code, and an entry point can't shadow a built-in name. The `github` and `azure_devops` fronts are registered from Phase 0 so manifests validate; their PR methods arrive in Phase 3.
 
 Rules:
 - A racket's manifest picks its `trade` and `front`; crews are selected per hit (§9).
@@ -316,6 +324,8 @@ limits:
 old_jobs:                        # where to look for similar past work (§12)
   sources: [adf/pipeline/, src/Database/]
 ```
+
+Unset `limits` fall back to the family defaults in `config/borgata.toml`. Unknown keys are rejected, and every path must stay inside the racket folder (checked after resolving symlinks).
 
 A minimal manifest for a generic racket is just `id`, `name`, `trade: generic`, `front`, and `git.base_branch`; everything else has defaults.
 
@@ -484,7 +494,7 @@ CREATE TABLE family (
 );
 ```
 
-Migrations live in `migrations/NNN_name.sql`, applied by `borgata db migrate`. All timestamps are ISO-8601 UTC.
+Migrations live in `migrations/NNN_name.sql`, applied by `borgata db migrate`, each in one transaction with its ledger row; the applied version is tracked in `PRAGMA user_version`. The connection pragmas above are set by `borgata.db.connection`, not by the migration. All timestamps are ISO-8601 UTC.
 
 **Atomic job checkout** (prevents double-dispatch):
 
@@ -662,7 +672,8 @@ The Underboss engine evaluates these rules every tick. The Underboss agent only 
 - Scans `RACKETS_ROOT` for `.borgata/racket.yaml`.
 - New rackets are registered with `blessed = 0`. **An agent never starts work because a folder appeared.** Don blesses with `borgata bless <racket-id>` or on the Books.
 - Missing rackets (folder gone) are marked `archived`, not deleted.
-- Validates the manifest, including that its `trade` and `front` plugins exist; invalid manifests appear as warnings on the Books.
+- Validates the manifest, including that its `trade` and `front` plugins exist; invalid manifests appear as warnings on the Books (the last run's report is kept in `family.recruiter_last_run`).
+- Already-registered rackets are left untouched (the database is authoritative). Two folders with the same `id` register neither; a folder whose `id` changed, or an archived racket that reappears, is reported, not re-registered.
 
 ### 8.8 Morning Word (daily briefing)
 

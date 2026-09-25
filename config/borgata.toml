@@ -1,0 +1,13 @@
+# Family settings (docs/PROJECT.md §9). No secrets here: use the macOS Keychain.
+# Environment overrides: BORGATA_<FIELD>, e.g. BORGATA_DATA_DIR. RACKETS_ROOT is also read unprefixed.
+# Relative paths resolve against the Borgata home (this repo, or BORGATA_HOME).
+
+# rackets_root = "~/rackets"      # where the Recruiter looks for .borgata/racket.yaml
+data_dir = "data"                  # borgata.db, checkpoints.db, logs/
+migrations_dir = "migrations"
+
+[limits]                           # family defaults; a racket's manifest `limits` override these
+capo_wall_clock_min = 45
+capo_retries_local = 2
+claude_budget_usd_per_job = 5.0
+consigliere_steps_per_tick = 25
