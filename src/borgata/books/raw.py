@@ -12,6 +12,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from borgata.vetting.omerta import is_clean
+
 NAME_MAX = 200
 
 
@@ -96,4 +98,42 @@ def save_upload(dossier_path: Path, name: str, chunks: Iterable[bytes], max_byte
     except BaseException:
         target.unlink(missing_ok=True)
         raise
+    if not _text_is_clean(target):
+        target.unlink(missing_ok=True)
+        raise UploadError(
+            "this document looks like it contains a secret (Omertà); remove it and upload again"
+        )
     return RawFile(stored, size, target.stat().st_mtime)
+
+
+_TEXT_SUFFIXES = {
+    ".md",
+    ".txt",
+    ".csv",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".env",
+    ".sql",
+    ".html",
+    ".xml",
+    ".log",
+    ".cfg",
+    ".conf",
+    ".py",
+    ".js",
+    ".ts",
+    ".sh",
+}
+
+
+def _text_is_clean(path: Path) -> bool:
+    """Text uploads are scanned; binaries (pdf, docx) are scanned when converted for agents."""
+    if path.suffix.lower() not in _TEXT_SUFFIXES:
+        try:
+            path.read_bytes()[:8192].decode("utf-8")
+        except UnicodeDecodeError:
+            return True
+    return is_clean(path.read_text(errors="replace"))

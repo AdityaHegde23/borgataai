@@ -23,6 +23,8 @@ from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
 
+from borgata.vetting.omerta import is_clean
+
 PAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 PAGE_MAX_BYTES = 1024 * 1024
 WIKILINK = re.compile(r"\[\[([^\[\]\n]+?)\]\]")
@@ -124,6 +126,8 @@ def write_page(dossier_path: Path, name: str, text: str) -> None:
     data = text.replace("\r\n", "\n").encode()
     if len(data) > PAGE_MAX_BYTES:
         raise WikiError("page is larger than 1 MB; split it")
+    if not is_clean(text):  # no secrets in dossiers, whoever writes them (§14)
+        raise WikiError("the page failed the Omertà secret scan (or the scan couldn't run)")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".edit-", suffix=".md")
     try:

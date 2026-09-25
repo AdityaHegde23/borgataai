@@ -32,6 +32,7 @@ from borgata.db import ledger, whispers
 from borgata.db import rackets as rackets_repo
 from borgata.db.tx import transaction
 from borgata.models import Job, Racket
+from borgata.recruiter import onboarding_job
 
 ACTOR = "don"
 PRIORITIES = ("P1", "P2", "P3", "P4")
@@ -127,6 +128,8 @@ def set_flags(conn: sqlite3.Connection, racket_id: str, flags: Flags) -> list[st
         if "blessed" in changes:
             action = "racket_blessed" if flags.blessed else "racket_unblessed"
             ledger.write(conn, ACTOR, action, racket_id=racket_id)
+            if flags.blessed:
+                onboarding_job(conn, racket_id)  # the Consigliere's first job (§8.7)
         fields = sorted(changes)
         whispers.add(conn, "flag_changed", racket_id=racket_id, payload={"fields": fields})
     log.info("books_flags_changed", racket=racket_id, fields=fields)

@@ -153,3 +153,23 @@ def test_wiki_traversal_via_encoded_path(books: Books) -> None:
     assert res.status_code in (400, 404)
     assert not (books.settings.dossiers_root / "escape.md").exists()
     assert books.whispers("wiki_edited") == []
+
+
+def test_wiki_edit_with_a_secret_is_refused(books: Books) -> None:
+    from tests.vetting_fixtures import FAKE_KEY
+
+    res = books.post(
+        "/r/alpha/wiki/creds", {"text": f"# Creds\n\naws_access_key_id = {FAKE_KEY}\n"}
+    )
+    assert res.status_code != 303
+    assert not (_wiki(books) / "creds.md").exists()
+    assert books.whispers("wiki_edited") == []
+
+
+def test_text_upload_with_a_secret_is_refused(books: Books) -> None:
+    from tests.vetting_fixtures import FAKE_KEY
+
+    assert _upload(books, "notes.txt", f"aws_access_key_id = {FAKE_KEY}\n".encode()) != 303
+    assert not (_raw(books) / "notes.txt").exists()
+    assert books.whispers("raw_added") == []
+    assert _upload(books, "notes.txt", b"just business notes\n") == 303

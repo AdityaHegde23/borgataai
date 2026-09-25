@@ -204,3 +204,11 @@ def test_lint_findings(books: Books) -> None:
     )
     page = books.get("/r/alpha").text
     assert "Last lint" in page and "broken link" in page and "orphan: gotchas" in page
+
+
+def test_blessing_from_the_books_creates_the_onboarding_job(books: Books) -> None:
+    books.post("/r/alpha/flags", FLAGS)
+    books.post("/r/alpha/flags", FLAGS)
+    rows = books.conn.execute("SELECT title FROM jobs WHERE racket_id = 'alpha'").fetchall()
+    assert [r["title"] for r in rows if r["title"].startswith("Onboarding")] != []
+    assert len([r for r in rows if r["title"].startswith("Onboarding")]) == 1
