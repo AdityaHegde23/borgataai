@@ -533,7 +533,7 @@ Other raw sources are referenced, not copied: the racket repo (and its optional 
 
 **Pages.** Small (about 1,500 tokens at most; split when bigger), with YAML frontmatter (`kind`, `summary`, `sources`, `updated`) and `[[page]]` links. Every claim cites its source (raw file, commit, hit id, sit-down id), so lint can find stale pages.
 
-**Graph and search (derived, rebuildable).** On every write, code parses the pages into SQLite: page metadata, a link table (links and backlinks) and an FTS5 full-text index. The markdown is the source of truth; the index can be rebuilt from it at any time. Phase 7 adds embeddings (`sqlite-vec`) for hybrid search.
+**Graph and search (derived, rebuildable).** On every write, code parses the pages into SQLite: page metadata, a link table (links and backlinks) and an FTS5 full-text index. The markdown is the source of truth; the index can be rebuilt from it at any time. Phase 7 adds local embeddings (`nomic-embed-text`, float32 vectors with brute-force cosine) for hybrid search (D-022).
 
 **Operations** (ingest, query, lint):
 - **Ingest:** at onboarding (§8.7), when Don adds a raw file (whisper `raw_added`), and in `wrap_up` after every job (hit result, `learnings`, PR feedback). The Consigliere reads the source, updates the few pages it affects, adds links, updates `index.md` and appends to `log.md`. Large or binary raw files (PDF, docx, …) are converted to text by code and ingested in chunks.
