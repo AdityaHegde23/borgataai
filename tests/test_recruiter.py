@@ -101,6 +101,7 @@ def test_enlist_keeps_existing_dossier_files(
         ({"front": "gitea"}, "front: unknown plugin 'gitea'"),
         ({"id": "Bad Id"}, "id:"),
         ({"git": {}}, "git.base_branch"),
+        ({"id": "underboss"}, "reserved"),
     ],
 )
 def test_invalid_drafts_are_refused(

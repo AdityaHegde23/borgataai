@@ -33,6 +33,8 @@ from borgata.models import Racket
 from borgata.plugins.registry import Registry
 
 ACTOR = "recruiter"
+# `underboss` names the Underboss's own dossier folder and namespace.
+RESERVED_IDS = frozenset({"underboss", "family", "books"})
 
 _FRONT_HOSTS = {
     "github.com": "github",
@@ -106,6 +108,8 @@ def enlist(
     except ValidationError as exc:
         raise EnlistError(problems_of(exc)) from exc
     problems = _check_plugins(m, registry) + _check_confined(m, draft.racket_path)
+    if m.id in RESERVED_IDS:
+        problems.append(f"id: {m.id!r} is reserved")
     if problems:
         raise EnlistError(problems)
 
