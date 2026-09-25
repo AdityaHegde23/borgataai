@@ -38,6 +38,8 @@ from borgata.dossier.pages import (
     split_frontmatter,
 )
 from borgata.dossier.skeleton import INDEX_SEED
+from borgata.dossier.vectors import embed_pending
+from borgata.embeddings import Embedder
 
 log = structlog.get_logger(__name__)
 
@@ -73,6 +75,7 @@ def write_page(
     kind: str | None = None,
     summary: str | None = None,
     max_chars: int = PAGE_MAX_CHARS,
+    embedder: Embedder | None = None,
 ) -> WriteResult:
     """Write or replace one page after every guard passes; then index.md, log.md, reindex."""
     check_namespace(namespace)
@@ -117,6 +120,8 @@ def write_page(
             racket_id=_racket_id(namespace),
             detail={"namespace": namespace, "page": name, "sources": len(cited), "new": created},
         )
+    if embedder is not None:  # after the commit: the network call holds no write lock
+        embed_pending(conn, namespace, embedder)  # never raises; lexical is already in
     broken = tuple(t for t in links if t not in SPECIAL and not page_path(wiki_dir, t).is_file())
     log.info("dossier_page_written", namespace=namespace, page=name, created=created)
     return WriteResult(name, created, approx_tokens(text), cited, broken)

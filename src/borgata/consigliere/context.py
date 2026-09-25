@@ -15,6 +15,7 @@ from borgata.agentshell import Budget
 from borgata.config import Settings
 from borgata.dossier import racket_namespace
 from borgata.dossier.tools import DossierTools
+from borgata.embeddings import Embedder, OllamaEmbedder
 from borgata.models import Racket
 from borgata.plugins.protocols import Trade
 from borgata.plugins.registry import Registry
@@ -51,6 +52,7 @@ class TickContext:
                 self.racket.dossier_path,
                 self._scan,
                 actor=self.actor,
+                embedder=dossier_embedder(self.settings),
             )
         return self._dossier
 
@@ -60,6 +62,12 @@ class TickContext:
             self.conn, text, actor=self.actor, where="dossier", racket_id=self.racket.id
         )
         return [problem] if problem else []
+
+
+def dossier_embedder(settings: Settings) -> Embedder | None:
+    """The local embedder for hybrid dossier search, or None when semantic search is off."""
+    cfg = settings.old_jobs
+    return OllamaEmbedder(cfg.embed_url, cfg.embed_model) if cfg.semantic else None
 
 
 def omerta_scanner(text: str) -> list[object]:
