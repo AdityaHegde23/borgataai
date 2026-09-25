@@ -1,0 +1,33 @@
+# Associates: optional per-racket tools (MCP servers), off by default (docs/PROJECT.md §3.6).
+#
+# A racket enables an associate by listing its id in `associates` (manifest or the Books).
+# Each Capo hit then runs with an MCP config holding exactly the racket's associates and
+# `--strict-mcp-config`, so nothing else is reachable.
+#
+# Fields per associate:
+#   command  executable that starts the stdio MCP server (required)
+#   args     its arguments
+#   env      NAMES of environment variables it needs. Never put values here: each value is
+#            read from the macOS Keychain when a hit starts, service "borgata", account
+#            "<associate-id>:<VAR>", e.g.
+#              keyring set borgata web_search:SEARCH_API_KEY
+#   egress   true if it sends anything off this machine (web search, cloud APIs). Egress
+#            associates run only for rackets that list them and only while
+#            [associates] allow_egress = true in borgata.toml (§14, data locality).
+#   notes    free text for Don
+#
+# No active entries ship with Borgata. EXAMPLES (uncomment and adapt):
+#
+# [associates.dev_db_readonly]
+# command = "uvx"
+# args = ["example-postgres-mcp", "--read-only"]
+# env = ["DATABASE_URL"]              # a read-only login to a dev database
+# egress = false                      # the dev database is on the local network
+# notes = "Read-only dev database for schema lookups; never production."
+#
+# [associates.web_search]
+# command = "npx"
+# args = ["-y", "example-web-search-mcp"]
+# env = ["SEARCH_API_KEY"]
+# egress = true                       # queries leave the machine
+# notes = "Web search. Queries may carry racket context off-machine; enable with care."

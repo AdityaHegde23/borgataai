@@ -81,3 +81,11 @@ stale_minutes = 5
 interval_s = 60
 expect_engine = true               # a missing heartbeat is a P1 too
 busy_timeout_s = 10
+[associates]                       # optional per-racket MCP servers (§3.6)
+registry = "config/associates.toml"
+allow_egress = true                # false: refuse hits of rackets using an egress associate
+
+[old_jobs]                         # similar past work (§12)
+max_commits = 2000                 # per racket, per index run
+embed_url = "http://localhost:11434"   # Ollama, local only
+embed_model = "nomic-embed-text"
