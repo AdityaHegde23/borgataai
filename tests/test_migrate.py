@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from borgata.db.connection import connect
-from borgata.db.migrate import MigrationError, current_version, migrate
+from borgata.db.migrate import MigrationError, current_version, discover, migrate
 from tests.conftest import MIGRATIONS
 
 TABLES = {
@@ -25,13 +25,14 @@ TABLES = {
 
 def test_migrate_creates_family_tables_in_wal_mode(tmp_path: Path) -> None:
     conn = connect(tmp_path / "b.db")
-    assert migrate(conn, MIGRATIONS) == [1]
+    latest = len(discover(MIGRATIONS))
+    assert migrate(conn, MIGRATIONS) == list(range(1, latest + 1))
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert names >= TABLES
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    assert current_version(conn) == 1
-    row = conn.execute("SELECT actor, action, ts FROM ledger").fetchone()
+    assert current_version(conn) == latest
+    row = conn.execute("SELECT actor, action, ts FROM ledger ORDER BY id").fetchone()
     assert (row["actor"], row["action"]) == ("don", "db_migrate")
     assert row["ts"].endswith("Z")
 
