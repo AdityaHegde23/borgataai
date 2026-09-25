@@ -164,6 +164,8 @@ def _prepare(
         (config / "system.md").read_text(),
         "--json-schema",
         json.dumps(contract.RESULT_SCHEMA),
+        "--tools",
+        ",".join(_builtin_tools(allow, deny)),
         "--allowedTools",
         *allow,
         "--disallowedTools",
@@ -327,6 +329,18 @@ def _tools(tools_toml: Path, racket: Racket) -> tuple[list[str], list[str]]:
         a for a in _unique([*family.get("allow", []), *extra.get("allow", [])]) if a not in deny
     ]
     return allow, deny
+
+
+def _builtin_tools(allow: list[str], deny: list[str]) -> list[str]:
+    """The built-in tools the Capo is offered at all: those its allow list names, minus any
+    the deny list bans outright.
+
+    `--allowedTools` only grants permissions; without `--tools` every built-in tool's schema
+    is still sent (about 19k tokens, mostly tools a Capo can't use). MCP tools come from the
+    MCP config instead."""
+    banned = {d.strip() for d in deny if "(" not in d}
+    names = (entry.split("(", 1)[0].strip() for entry in allow)
+    return _unique([n for n in names if n and n not in banned and not n.startswith("mcp__")])
 
 
 def _unique(items: list[str]) -> list[str]:
