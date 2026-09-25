@@ -9,6 +9,21 @@ from borgata.config import LocalCrewSettings
 from borgata.crews.base import base_env
 from borgata.models import CrewName
 
+# Fixed Claude Code switches for local hits (issue #35), set explicitly, never inherited.
+# Claude Code (2.1.x) sends `role: "system"` turns inside `messages` to first-party-looking
+# endpoints: the environment block, plus a `<total_tokens>` note after every tool result.
+# Ollama's renderer folds every system turn into the one system block at the top of the
+# prompt, after the tool schemas, so the prompt changes early on every turn. A hybrid/recurrent
+# model like Qwen can only resume from context checkpoints near the end of the last prompt,
+# so each turn re-read the whole prompt ("forcing full prompt re-processing").
+# With these, the conversation is append-only and each turn reuses the slot's cache.
+PREFIX_STABLE_ENV = {
+    # Turn off mid-conversation system turns; the environment goes into the first user turn.
+    "CLAUDE_CODE_MODEL_CAPABILITIES": "-mid_conv_system",
+    # The token countdown means nothing for a 64k local context; don't send it.
+    "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "off",
+}
+
 
 class LocalOllamaCrew:
     name: CrewName = "local"
@@ -23,6 +38,7 @@ class LocalOllamaCrew:
             "ANTHROPIC_BASE_URL": self.settings.ollama_url,
             "ANTHROPIC_AUTH_TOKEN": "ollama",
             "ANTHROPIC_API_KEY": "",
+            **PREFIX_STABLE_ENV,
         }
 
     def claude_args(self, budget_usd: float | None) -> list[str]:

@@ -78,6 +78,15 @@ def test_launch_flags_are_locked_down(family: Family) -> None:
     deny = argv[argv.index("--disallowedTools") + 1 :]
     assert "Bash(git push*)" in deny and "WebFetch" in deny
     assert "Contract: Add capo output" in call["stdin"]
+    # Only the allowed built-in tools are offered at all (#35); denied ones never are.
+    tools = argv[argv.index("--tools") + 1].split(",")
+    assert tools == ["Read", "Edit", "Write", "Glob", "Grep", "TodoWrite", "Task", "Bash"]
+
+
+def test_builtin_tools_follow_allow_and_deny() -> None:
+    allow = ["Read", "Bash(git status*)", "Bash(ls*)", "WebFetch", "mcp__db__query", "Edit"]
+    deny = ["WebFetch", "Bash(git push*)"]
+    assert dispatcher._builtin_tools(allow, deny) == ["Read", "Bash", "Edit"]
 
 
 def test_dossier_is_read_only_to_the_capo(family: Family) -> None:
@@ -99,6 +108,10 @@ def test_no_local_crew_or_secret_variables_leak(family: Family) -> None:
     assert local["ANTHROPIC_BASE_URL"] == "http://localhost:11434"
     assert local["ANTHROPIC_API_KEY"] == ""
     assert not [k for k in claude if k.startswith("ANTHROPIC_")]
+    # Local hits keep the prompt prefix stable for Ollama's cache (#35); Claude hits don't.
+    assert local["CLAUDE_CODE_MODEL_CAPABILITIES"] == "-mid_conv_system"
+    assert local["CLAUDE_CODE_TOTAL_TOKENS_REMINDER"] == "off"
+    assert not [k for k in claude if k.startswith("CLAUDE_")]
 
 
 def test_claude_hit_records_real_cost_and_budget(family: Family) -> None:
