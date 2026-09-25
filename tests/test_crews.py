@@ -5,7 +5,7 @@ import pytest
 from borgata.config import ClaudeCrewSettings, LocalCrewSettings
 from borgata.crews.base import BASE_ALLOWLIST
 from borgata.crews.claude import ClaudeCrew
-from borgata.crews.local_ollama import LocalOllamaCrew
+from borgata.crews.local_ollama import PREFIX_STABLE_ENV, LocalOllamaCrew
 from borgata.plugins.protocols import Crew
 from borgata.plugins.registry import get_registry
 
@@ -17,6 +17,8 @@ HOSTILE = {
     "ANTHROPIC_AUTH_TOKEN": "tok",
     "ANTHROPIC_MODEL": "x",
     "CLAUDE_CODE_USE_BEDROCK": "1",
+    "CLAUDE_CODE_MODEL_CAPABILITIES": "mid_conv_system",
+    "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "countdown",
     "GH_TOKEN": "ghp_x",
     "AWS_SECRET_ACCESS_KEY": "aws",
     "OPENAI_API_KEY": "sk-x",
@@ -37,11 +39,22 @@ def test_local_crew_env_points_at_ollama_and_nothing_else() -> None:
         "ANTHROPIC_BASE_URL": "http://localhost:9999",
         "ANTHROPIC_AUTH_TOKEN": "ollama",
         "ANTHROPIC_API_KEY": "",
+        "CLAUDE_CODE_MODEL_CAPABILITIES": "-mid_conv_system",
+        "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "off",
     }
+
+
+def test_local_crew_prefix_switches_are_constants_not_inherited() -> None:
+    # Borgata's own CLAUDE_* values never reach a hit; the local crew sets its own (#35).
+    env = LocalOllamaCrew().build_env(HOSTILE)
+    assert {k: env[k] for k in PREFIX_STABLE_ENV} == PREFIX_STABLE_ENV
+    assert "CLAUDE_CODE_USE_BEDROCK" not in env
+    assert not set(PREFIX_STABLE_ENV) & set(ClaudeCrew().build_env(HOSTILE))
 
 
 def test_envs_only_contain_allowlisted_keys() -> None:
     local_extra = {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"}
+    local_extra |= set(PREFIX_STABLE_ENV)
     source = {**HOSTILE, **{k: "v" for k in BASE_ALLOWLIST}}
     assert set(ClaudeCrew().build_env(source)) == set(BASE_ALLOWLIST)
     assert set(LocalOllamaCrew().build_env(source)) == set(BASE_ALLOWLIST) | local_extra
