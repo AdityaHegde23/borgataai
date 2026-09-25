@@ -11,6 +11,7 @@ dependencies = [
   "typer",
   "structlog",
   "keyring",
+  "pypdf>=6.19.0",
 ]
 
 [project.scripts]

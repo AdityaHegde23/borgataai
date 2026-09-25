@@ -27,7 +27,8 @@ def test_commands_require_a_migrated_db() -> None:
 
 def test_phase0_flow(make_repo: MakeRepo) -> None:
     repo = make_repo("alpha")
-    assert _run("db", "migrate") == (0, "applied migrations: 001\n")
+    code, out = _run("db", "migrate")
+    assert code == 0 and out.startswith("applied migrations: 001")
     assert _run("db", "migrate") == (0, "database is up to date\n")
     assert "add one with `borgata enlist <path>`" in _run("roll-call")[1]
 

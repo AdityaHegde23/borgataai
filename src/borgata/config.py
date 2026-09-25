@@ -26,6 +26,15 @@ class FamilyLimits(BaseModel):
     consigliere_steps_per_tick: int = 25
 
 
+class DossierSettings(BaseModel):
+    """Dossier caps (§7.4). Pages stay small so the local crew can read them whole."""
+
+    page_max_chars: int = 6_000  # about 1,500 tokens; bigger writes are refused (split)
+    read_max_chars: int = 12_000  # read_page truncates beyond this
+    raw_max_lines: int = 200  # read_raw default window
+    search_limit: int = 8
+
+
 class LocalCrewSettings(BaseModel):
     model: str = "qwen3.8:27b"
     ollama_url: str = "http://localhost:11434"
@@ -83,6 +92,7 @@ class Settings(BaseSettings):
     turf_root: Path = Path("~/.borgata/turf")
     claude_bin: str = "claude"
     limits: FamilyLimits = FamilyLimits()
+    dossier: DossierSettings = DossierSettings()
     crews: CrewSettings = CrewSettings()
     engine: EngineSettings = EngineSettings()
     vetting: VettingSettings = VettingSettings()
