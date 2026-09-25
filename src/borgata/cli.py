@@ -12,6 +12,7 @@ import typer
 
 from borgata import log
 from borgata.capo.dispatcher import DispatchError, send_capo
+from borgata.cli_wire import register as register_wire
 from borgata.config import Settings, load_settings
 from borgata.db import jobs as jobs_repo
 from borgata.db import ledger, whispers
@@ -29,6 +30,7 @@ send_app = typer.Typer(help="Send agents to work.", no_args_is_help=True)
 app.add_typer(send_app, name="send")
 job_app = typer.Typer(help="Job commands.", no_args_is_help=True)
 app.add_typer(job_app, name="job")
+register_wire(app)  # borgata wire test, borgata lookout run
 
 
 @app.callback()
