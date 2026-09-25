@@ -40,6 +40,21 @@ class CrewSettings(BaseModel):
     claude: ClaudeCrewSettings = ClaudeCrewSettings()
 
 
+class AssociatesSettings(BaseModel):
+    """Associates (§3.6): the registry file and the family-wide egress switch (§14)."""
+
+    registry: Path = Path("config/associates.toml")
+    allow_egress: bool = True  # False refuses hits of rackets that enabled an egress associate
+
+
+class OldJobsSettings(BaseModel):
+    """Old jobs (§12): index size and the local embedder for semantic search."""
+
+    max_commits: int = 2000
+    embed_url: str = "http://localhost:11434"
+    embed_model: str = "nomic-embed-text"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
@@ -57,6 +72,8 @@ class Settings(BaseSettings):
     claude_bin: str = "claude"
     limits: FamilyLimits = FamilyLimits()
     crews: CrewSettings = CrewSettings()
+    associates: AssociatesSettings = AssociatesSettings()
+    old_jobs: OldJobsSettings = OldJobsSettings()
 
     @classmethod
     def settings_customise_sources(
@@ -77,6 +94,7 @@ class Settings(BaseSettings):
         self.migrations_dir = self._under_home(self.migrations_dir)
         self.dossiers_root = self._under_home(self.dossiers_root)
         self.turf_root = self._under_home(self.turf_root)
+        self.associates.registry = self._under_home(self.associates.registry)
         return self
 
     def _under_home(self, path: Path) -> Path:
