@@ -122,7 +122,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 - Optional tools per racket, off by default: DB access, web search, anything else.
 - Registered once in `config/associates.toml` (id → MCP server config, egress flag, notes).
 - Enabled per racket by the `associates` list in its manifest / flags on the Books.
-- **Enforced, not advisory:** the Capo dispatcher generates `.borgata/generated/mcp.json` per turf and runs Claude Code with `--mcp-config <file> --strict-mcp-config`. A racket without an associate physically can't reach it.
+- **Enforced, not advisory:** the Capo dispatcher generates `mcp.json` in the hit folder (outside the turf, 0600, deleted after the hit; secrets from Keychain) and runs Claude Code with `--mcp-config <file> --strict-mcp-config`. A racket without an associate physically can't reach it (D-019).
 
 ---
 
@@ -267,6 +267,8 @@ claude -p ... --model borgata-capo
 ```
 
 **Verify** against the current Ollama docs that the installed version supports this. Fallback: `claude-code-router` in front of Ollama.
+
+The local crew also sets two fixed Claude Code switches that keep the prompt prefix stable for Ollama's cache (D-018).
 
 The `claude` crew runs with normal auth and `--model opus` or opus. Local-crew variables must never leak into a Claude-crew hit: every crew builds its environment explicitly from an allowlist.
 
@@ -822,7 +824,7 @@ Vetting output (trimmed) goes back to the Capo on retry via `--resume`.
 In many rackets, new jobs resemble work already in the codebase. Handing the Capo the closest past implementations is one of the biggest accuracy levers.
 
 - **v1 (lexical):** index `git log` (message, files touched, diff stats) and the manifest's `old_jobs.sources` (defaulting to the trade's). Match job title/description with ripgrep and keyword scoring. Return the top 3 past commits and file paths.
-- **v2 (semantic):** embed commit messages and file summaries with `nomic-embed-text` via Ollama, stored with `sqlite-vec` in a per-racket table. Hybrid score = lexical + semantic.
+- **v2 (semantic):** embed commit messages and file summaries with `nomic-embed-text` via Ollama, stored as float32 BLOBs in a per-racket table and scored with brute-force cosine. Hybrid score = 0.6 × lexical + 0.4 × semantic; results under 0.2 dropped (D-019).
 - The Consigliere pulls these with `search_old_jobs` and includes the relevant ones in the contract: "These past changes are the closest examples. Match their structure, naming and parameterisation unless the job says otherwise."
 - The index is per racket and never crosses rackets.
 

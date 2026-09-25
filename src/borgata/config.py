@@ -140,6 +140,7 @@ class OldJobsSettings(BaseModel):
     """Old jobs (§12): index size and the local embedder for semantic search."""
 
     max_commits: int = 2000
+    semantic: bool = True  # embed commits with the local model; falls back to lexical if down
     embed_url: str = "http://localhost:11434"
     embed_model: str = "nomic-embed-text"
 

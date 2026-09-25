@@ -87,5 +87,6 @@ allow_egress = true                # false: refuse hits of rackets using an egre
 
 [old_jobs]                         # similar past work (§12)
 max_commits = 2000                 # per racket, per index run
+semantic = true                    # hybrid search with local embeddings (lexical if Ollama is down)
 embed_url = "http://localhost:11434"   # Ollama, local only
 embed_model = "nomic-embed-text"

@@ -20,6 +20,15 @@ mode = (state / "mode").read_text().strip() if (state / "mode").exists() else "s
 prompt = sys.stdin.read()
 argv = sys.argv[1:]
 
+mcp_servers = None
+for i, arg in enumerate(argv):
+    if arg == "--mcp-config":
+        cfg = pathlib.Path(argv[i + 1])
+        mcp_servers = {
+            "servers": sorted(json.loads(cfg.read_text())["mcpServers"]),
+            "mode": oct(cfg.stat().st_mode & 0o777),
+        }
+
 add_dir_writes = []
 for i, arg in enumerate(argv):
     if arg == "--add-dir":
@@ -39,6 +48,7 @@ with (state / "calls.jsonl").open("a") as f:
                 "cwd": os.getcwd(),
                 "stdin": prompt,
                 "add_dir_writes": add_dir_writes,
+                "mcp": mcp_servers,
             }
         )
         + "\n"

@@ -80,13 +80,15 @@ def test_launch_flags_are_locked_down(family: Family) -> None:
     assert "Contract: Add capo output" in call["stdin"]
     # Only the allowed built-in tools are offered at all (#35); denied ones never are.
     tools = argv[argv.index("--tools") + 1].split(",")
-    assert tools == ["Read", "Edit", "Write", "Glob", "Grep", "TodoWrite", "Task", "Bash"]
+    assert tools == ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]  # local: no Task
 
 
 def test_builtin_tools_follow_allow_and_deny() -> None:
     allow = ["Read", "Bash(git status*)", "Bash(ls*)", "WebFetch", "mcp__db__query", "Edit"]
     deny = ["WebFetch", "Bash(git push*)"]
     assert dispatcher._builtin_tools(allow, deny) == ["Read", "Bash", "Edit"]
+    assert "Task" in dispatcher._builtin_tools(["Read", "Task"], [])
+    assert "Task" not in dispatcher._builtin_tools(["Read", "Task"], [], local=True)
 
 
 def test_dossier_is_read_only_to_the_capo(family: Family) -> None:

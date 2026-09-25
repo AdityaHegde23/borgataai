@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+from borgata.consigliere import oldjobs
 from borgata.consigliere.context import TickContext
 from borgata.db import family
 from borgata.db import jobs as jobs_repo
@@ -20,6 +21,7 @@ MAX_JOBS = 30
 def brief(ctx: TickContext) -> str:
     r = ctx.racket
     ctx.dossier.sync()  # pick up Don's hand edits and uploads before anything reads the wiki
+    oldjobs.refresh_index(ctx)  # new commits on the base branch become searchable
     lines = [
         f"Racket: {r.name} ({r.id}) · priority {r.priority} · trade {r.trade} · "
         f"Capo crew {r.crew}{' · deadline ' + r.deadline if r.deadline else ''}",

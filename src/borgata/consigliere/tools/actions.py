@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from borgata.capo import turf as turf_mod
 from borgata.capo.dispatcher import DispatchError, enqueue_capo, set_brief
-from borgata.consigliere import guards
+from borgata.consigliere import guards, oldjobs
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.review import latest_vetting
 from borgata.consigliere.tools.base import (
@@ -70,7 +70,12 @@ def _dispatch(ctx: TickContext, a: SendCapo, *, resume_from: str | None = None) 
         except DispatchError as exc:
             raise guards.GuardError(str(exc)) from exc
         session = _resumable_session(ctx, resume_from, queued.crew)
-        set_brief(ctx.settings, queued.hit_id, a.contract, allowed, resume_session=session)
+        contract = a.contract
+        if not session:  # a fresh Capo gets the closest past changes (§12); a resumed one has them
+            examples = oldjobs.for_contract(ctx, job.title, job.description or "")
+            if examples and examples not in contract:
+                contract = f"{contract}\n\n{examples}"
+        set_brief(ctx.settings, queued.hit_id, contract, allowed, resume_session=session)
         hit_id = queued.hit_id
         with transaction(ctx.conn):
             set_pending(

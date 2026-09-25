@@ -2,7 +2,7 @@
 # these; its `deny` adds denials. Nothing here can be widened by a racket: deny always wins.
 
 allow = [
-  "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite", "Task",
+  "Read", "Edit", "Write", "Glob", "Grep", "Task",
   "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)",
   "Bash(git add*)", "Bash(git commit*)", "Bash(git mv*)", "Bash(git rm*)",
   "Bash(ls*)", "Bash(pwd)", "Bash(cat*)", "Bash(head*)", "Bash(tail*)", "Bash(wc*)",
