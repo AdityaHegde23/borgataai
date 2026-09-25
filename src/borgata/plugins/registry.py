@@ -32,7 +32,12 @@ BUILTINS: dict[PluginKind, dict[str, str]] = {
         "azure_devops": "borgata.fronts.azure_devops:AzureDevOpsFront",
     },
     "wire_channels": {},
-    "vetting_steps": {},
+    "vetting_steps": {
+        "omerta": "borgata.vetting.omerta:OmertaStep",
+        "scope": "borgata.vetting.scope:ScopeStep",
+        "commit_hygiene": "borgata.vetting.hygiene:CommitHygieneStep",
+        "cmd": "borgata.vetting.cmd:CmdStep",
+    },
 }
 
 
