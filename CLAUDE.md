@@ -53,6 +53,7 @@ uv run borgata job add <racket> "<title>"   # add a job (until the Books exist)
 uv run borgata send capo <job-id> --crew local|claude   # one Capo hit, now
 uv run borgata roll-call         # list rackets, jobs and hits
 uv run borgata underboss run [--once]   # the engine loop
+uv run borgata consigliere tick <racket> [--fallback]   # one tick by hand
 uv run borgata lay-low [--now|--off]   # global pause (--now kills running hits)
 uv run borgata pause|resume <racket>
 uv run borgata bank status|open|close

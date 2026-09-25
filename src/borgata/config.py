@@ -41,7 +41,8 @@ class LocalCrewSettings(BaseModel):
 
 
 class ClaudeCrewSettings(BaseModel):
-    model: str = "opus"
+    model: str = "opus"  # Claude Code alias for Capo hits
+    api_model: str = "claude-opus-5-5"  # API model id for Claude-crew Consigliere/Underboss ticks
 
 
 class CrewSettings(BaseModel):
@@ -60,7 +61,9 @@ class EngineSettings(BaseModel):
     stall_min: float = 10.0
     starvation_h: float = 6.0
     stale_racket_h: float = 24.0
-    direct_dispatch: bool = True
+    direct_dispatch: bool = False  # Phase 3: the Consigliere decides (D-007)
+    consigliere_tick_h: float = 2.0
+    pr_poll_min: float = 10.0
     upgrade_wait_min: float = 20.0
     bank_close_at: float = 0.95
     upgrade_ceiling: float = 0.70

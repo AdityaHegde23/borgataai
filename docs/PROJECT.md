@@ -593,7 +593,7 @@ muster        deterministic: racket row, open jobs, recent hits, dossier index.m
 wrap_up       ingest the tick's results into the wiki (§7.4), ensure a kick-up exists, ledger, checkpoint
 ```
 
-Resume with `graph.invoke(Command(resume=value), config={"configurable": {"thread_id": racket_id}})`.
+Resume with `graph.invoke(Command(resume=value), config={"configurable": {"thread_id": racket_id}})`. Each tick is its own process, started by the engine (D-013); the tools node runs one tool call per step and interrupting tools record what they started, so resumes never repeat work (D-012).
 
 #### 8.2.1 Toolset
 
@@ -607,13 +607,14 @@ All tools are constructed per tick with the racket bound in. None of them takes 
 | `read_raw(file, range?)` | Read one of Don's raw sources (converted to text) | Only this racket's `raw/`; read-only |
 | `read_facts(key?)` | Structured facts | Only this racket's namespace |
 | `read_repo(path, range?)` / `grep_repo(pattern)` | Read-only look at the racket repo | Path resolved and confined to `racket_path`; size caps |
-| `search_old_jobs(query)` | Closest past changes (§12) | This racket's index only |
+| `search_old_jobs(query)` | Closest past changes (§12) | This racket's index only (Phase 7) |
+| `read_fact(key)` | A structured fact | This racket's namespace |
 | `create_job(title, description, parent_id?, priority?)` | Add or split jobs (`source = consigliere`) | Max N new jobs per tick |
 | `set_job_priority(job_id, priority)` | Reorder within the racket | Can't touch Don's `critical` flag |
-| `send_capo(job_id, contract, crew_request)` | Checkout job, write the contract, enqueue a Capo hit, **interrupt** | Atomic checkout; crew = max(request, floor) (§10); bank and attempt caps; contract passes Omertà scan |
+| `send_capo(job_id, contract, crew, allowed_paths)` | Checkout job, write the contract, enqueue a Capo hit, **interrupt** | Atomic checkout; crew = max(request, floor) (§10); bank and attempt caps; contract passes Omertà scan |
 | *(on resume)* | Returns hit result, diff summary, and the **vetting report**, which the shell always runs deterministically before the agent sees the result | Agent can't skip vetting |
-| `open_pr(job_id, title, body)` | Push the job branch and open the PR via the front | Vetting passed on the current branch HEAD; no open sit-down triggers; branch prefix enforced |
-| `retry(job_id, feedback)` | Re-send the Capo with `--resume` and the failure output | Counts as an attempt; crew rules (§10) |
+| `open_pr(job_id, title, body)` | Push the job branch and open the PR via the front | Latest vetting passed on the branch's current HEAD; trade sit-down triggers need an answered sit-down for the job; branch prefix enforced; text passes Omertà |
+| `retry(job_id, feedback, crew)` | Re-send the Capo with the failure output (Phase 5 adds `--resume`) | Counts as an attempt (cap 4); crew rules (§10) |
 | `mark_blocked(job_id, reason)` | Give up on a job | Kicks up `blocked` |
 | `call_sitdown(job_id?, question, options, urgency)` | Create a sit-down, **interrupt** | Question and context stay on the racket page |
 | `update_page(page, content, sources)` / `set_fact(key, value)` | Write or split a wiki page (index, links and log updated by code), or a structured fact | Omertà scan; page size cap; links stay in the namespace; `raw/` can't be written |
@@ -1056,7 +1057,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
 - [ ] Real memory headroom: `num_ctx` and `NUM_PARALLEL` for `qwen3.8:27b` with 2 concurrent local hits plus agent ticks.
-- [ ] How a Claude-crew Consigliere or Underboss agent authenticates: an API key via `langchain-anthropic` (Keychain) vs another route. Capo hits use Claude Code's own auth.
+- [x] How a Claude-crew Consigliere or Underboss agent authenticates: Keychain API key via `langchain-anthropic`, else the tick runs on the local crew (D-011). Capo hits use Claude Code's own auth.
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.
 - [ ] Which front (git host) each racket uses.

@@ -80,7 +80,8 @@ if mode == "error":
 pathlib.Path("capo_output.txt").write_text("work\n")
 git = ["git", "-c", "user.name=capo", "-c", "user.email=capo@example.com"]
 subprocess.run([*git, "add", "capo_output.txt"], check=True)
-subprocess.run([*git, "commit", "-q", "-m", "feat: do the job"], check=True)
+message = "did some stuff" if mode == "badcommit" else "feat: do the job"
+subprocess.run([*git, "commit", "-q", "-m", message], check=True)
 emit(
     {
         "type": "result",

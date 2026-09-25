@@ -47,6 +47,8 @@ from borgata.plugins.registry import Registry
 
 ACTOR = "underboss"
 OUTPUT = "output.jsonl"
+BRIEF = "brief.md"  # the Consigliere's contract body, if it wrote one
+ALLOWED = "allowed_paths.json"
 _RESULT_TEXT_CAP = 4000
 _INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
@@ -212,6 +214,21 @@ def finish_lost(
     _finish(conn, settings, racket, job, crew, hit_id, t, *_killed("lost"), raw)
 
 
+def set_brief(
+    settings: Settings, hit_id: str, contract: str, allowed_paths: list[str] | None = None
+) -> None:
+    """The Consigliere's contract body and allowed paths for a queued hit (§8.2.3)."""
+    hit_dir = hit_dir_for(settings, hit_id)
+    hit_dir.mkdir(parents=True, exist_ok=True)
+    (hit_dir / BRIEF).write_text(contract)
+    (hit_dir / ALLOWED).write_text(json.dumps(allowed_paths or []))
+
+
+def allowed_paths_for(settings: Settings, hit_id: str) -> list[str]:
+    path = hit_dir_for(settings, hit_id) / ALLOWED
+    return list(json.loads(path.read_text())) if path.is_file() else []
+
+
 def hit_dir_for(settings: Settings, hit_id: str) -> Path:
     return settings.hits_dir / hit_id
 
@@ -241,8 +258,18 @@ def _prepare(
 ) -> tuple[list[str], str]:
     snapshot = _snapshot_dossier(racket.dossier_path, hit_dir / "dossier")
     config = settings.home / "config" / "capo"
+    brief = hit_dir / BRIEF
+    allowed = allowed_paths_for(settings, hit_dir.name)
+    extra = ("Only change files under: " + ", ".join(allowed)) if allowed else ""
     prompt = contract.render(
-        config / "contract.md", racket, job, branch=t.branch, base=t.base, dossier=snapshot
+        config / "contract.md",
+        racket,
+        job,
+        branch=t.branch,
+        base=t.base,
+        dossier=snapshot,
+        description=brief.read_text() if brief.is_file() else None,
+        extra=extra,
     )
     (hit_dir / "contract.md").write_text(prompt)
     mcp = hit_dir / "mcp.json"

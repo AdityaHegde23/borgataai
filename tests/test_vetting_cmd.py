@@ -56,12 +56,13 @@ def test_environment_is_allowlisted(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def test_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "survived"
     started = time.monotonic()
-    cmd = f"(sleep 1; touch {shlex.quote(str(marker))}) & sleep 30"
+    # The child fires well after the 0.5 s timeout so a loaded machine can't race the kill.
+    cmd = f"(sleep 3; touch {shlex.quote(str(marker))}) & sleep 30"
     passed, output = _run(tmp_path, cmd, timeout_s=0.5)
     assert not passed
     assert "timed out after 0.5s" in output
     assert time.monotonic() - started < 10
-    time.sleep(1.5)
+    time.sleep(3.5)
     assert not marker.exists()
 
 

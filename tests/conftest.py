@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from borgata.config import Settings
+from borgata.config import EngineSettings, Settings
 from borgata.db.connection import connect
 from borgata.db.migrate import migrate
 from borgata.models import Job
@@ -142,6 +142,7 @@ def family(
         turf_root=tmp_path / "turf",
         migrations_dir=MIGRATIONS,
         claude_bin=str(FAKE_CLAUDE),
+        engine=EngineSettings(direct_dispatch=True),  # engine tests dispatch without a Consigliere
     )
     repo = make_repo()
     (repo / "README.md").write_text("demo\n")
