@@ -42,7 +42,7 @@ def test_entry_points_are_discovered_but_cannot_shadow_builtins(
     external = registry_mod.discover_entry_points()
     assert list(external["trades"]) == ["extra"]
     reg = Registry(builtins=BUILTINS, external=external)
-    assert reg.names("trades") == ["extra", "generic"]
+    assert reg.names("trades") == ["extra", "generic", "python", "web"]
     assert reg.get("trades", "generic").__class__.__module__ == "borgata.trades.generic"
 
 

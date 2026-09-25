@@ -58,6 +58,15 @@ class EngineSettings(BaseModel):
     bank_cooldown_h: float = 3.0
 
 
+class VettingSettings(BaseModel):
+    """Vetting runner defaults (§11)."""
+
+    gitleaks_bin: str = "gitleaks"  # name on PATH or absolute path; missing = Omertà fails
+    omerta_timeout_s: int = 300
+    cmd_timeout_min: float = 20  # per `cmd` step, unless the spec sets its own
+    output_chars: int = 4000  # per-step output kept in the report (the tail)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
@@ -76,6 +85,7 @@ class Settings(BaseSettings):
     limits: FamilyLimits = FamilyLimits()
     crews: CrewSettings = CrewSettings()
     engine: EngineSettings = EngineSettings()
+    vetting: VettingSettings = VettingSettings()
 
     @classmethod
     def settings_customise_sources(

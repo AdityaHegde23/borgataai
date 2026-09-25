@@ -48,3 +48,8 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Decision:** `borgata launchd render` writes plists for the Underboss engine, Lookout, Books and the daily Recruiter check into `launchd/`; `borgata launchd install` copies them to `~/Library/LaunchAgents` and loads them. Nothing is installed automatically.
 **Why:** starting always-on daemons on Don's Mac is his call; everything is ready for one command.
 **Undo:** `borgata launchd uninstall`.
+
+### D-009 · 2026-09-25 · Vetting hardening (built by the vetting agent, reviewed)
+**Decision:** Omertà scans every line *added* anywhere in base..HEAD (a key added then deleted still fails), via `gitleaks stdin` with a Borgata-owned config, `--ignore-gitleaks-allow` and an empty ignore path, so a Capo can't commit a `.gitleaks.toml`, `.gitleaksignore` or `gitleaks:allow` that switches a rule off. Findings never carry the secret. Everything fails closed: missing gitleaks, bad refs, an unknown trade, a crashing step, or HEAD moving during vetting all fail. Scope checks every path touched by any commit on the branch (not just the net diff); `.git/` and `.borgata/` are always out of scope; symlinks pointing outside the repo fail. Commit hygiene is strict (conventional subjects, no merges, branch on the racket's prefix; `feat!:` rejected). Every vetting subprocess gets its own env allowlist and git runs with hooks and fsmonitor off. Python/web trades raise sit-downs on any dependency-manifest, lock-file or migration change.
+**Why:** a job is done when vetting passes, not when an agent says so (§2.5); vetting must hold against a Capo that is careless or adversarial.
+**Undo:** `src/borgata/vetting/`, `[vetting]` settings.

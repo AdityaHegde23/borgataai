@@ -21,17 +21,28 @@ PLUGIN_KINDS: tuple[PluginKind, ...] = (
 
 @dataclass(frozen=True)
 class VettingStepSpec:
-    """One vetting step to run: `step` names a VettingStep plugin; `cmd` is for the `cmd` step."""
+    """One vetting step to run: `step` names a VettingStep plugin; `cmd` is for the `cmd` step.
+
+    Trades and manifests set `name`, `step`, `cmd` and optionally `timeout_s`. The vetting
+    runner fills in the rest (the turf's resolved base and HEAD commits, the job branch, the
+    racket's branch prefix and the contract's allowed paths) before handing the spec to a step.
+    """
 
     name: str
     step: str = "cmd"
     cmd: str | None = None
+    timeout_s: float | None = None  # `cmd` only; None means the family default
+    base: str | None = None  # resolved base commit (set by the runner)
+    head: str | None = None  # resolved HEAD commit of the turf (set by the runner)
+    branch: str | None = None  # expected job branch (set by the runner)
+    branch_prefix: str | None = None  # the racket's git.branch_prefix (set by the runner)
+    allowed_paths: tuple[str, ...] = ()  # the contract's path globs; empty = any (set by runner)
 
 
 @dataclass(frozen=True)
 class VettingResult:
     passed: bool
-    output: str  # trimmed
+    output: str  # trimmed by the runner; never contains a secret value
 
 
 @dataclass(frozen=True)
