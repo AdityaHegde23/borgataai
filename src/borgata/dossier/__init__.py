@@ -1,11 +1,13 @@
 """The dossier: a racket's knowledge base, kept as an LLM wiki (docs/PROJECT.md §7.4).
 
 Markdown under `<dossier>/wiki/` is the source of truth; SQLite holds a derived index
-(pages, links, FTS5) that can be rebuilt from the files at any time. Agents reach it only
-through `borgata.dossier.tools.DossierTools`, bound to one namespace at construction.
+(pages, links, FTS5, optional page vectors) that can be rebuilt from the files at any time.
+Agents reach it only through `borgata.dossier.tools.DossierTools`, bound to one namespace at
+construction.
 
 Modules: `skeleton` (folders on disk), `pages` (parsing), `index` (derived SQLite index),
-`search` (BM25 and link walks), `write` (guarded page writes), `facts` (structured facts),
+`vectors` (page embeddings), `search` (BM25 or hybrid, and link walks), `write` (guarded
+page writes), `facts` (structured facts),
 `lint` (code-only checks), `raw` (Don's sources as text), `tools` (the bound facade).
 """
 
