@@ -22,6 +22,8 @@ log = structlog.get_logger(__name__)
 BUILTINS: dict[PluginKind, dict[str, str]] = {
     "trades": {
         "generic": "borgata.trades.generic:GenericTrade",
+        "python": "borgata.trades.python:PythonTrade",
+        "web": "borgata.trades.web:WebTrade",
     },
     "crews": {
         "local": "borgata.crews.local_ollama:LocalOllamaCrew",
