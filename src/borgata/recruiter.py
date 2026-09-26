@@ -57,6 +57,7 @@ class Draft:
     fields: dict[str, Any]
     notes: list[str] = field(default_factory=list)  # e.g. "no git remote: pick a front"
     from_manifest: bool = False
+    needs_git: bool = False  # a plain folder: git is set up only if Don asks (init_git)
 
 
 def survey(path: Path) -> Draft:
@@ -66,7 +67,24 @@ def survey(path: Path) -> Draft:
         raise EnlistError([f"not a folder: {racket_path}"])
     toplevel = _git(racket_path, "rev-parse", "--show-toplevel")
     if toplevel is None:
-        raise EnlistError([f"not a git repository: {racket_path}"])
+        # A plain folder is fine: Capos need git for their isolated branches, so Borgata
+        # sets it up at enlist — but only when Don ticks "initialise git" (D-030).
+        fields: dict[str, Any] = {
+            "id": _slug(racket_path.name),
+            "name": racket_path.name,
+            "trade": _guess_trade(racket_path),
+            "front": "local",
+            "git": {"base_branch": "main"},
+        }
+        return Draft(
+            racket_path,
+            fields,
+            [
+                "not a git repository yet: Borgata will initialise "
+                "git here (main branch, first commit) if you ask"
+            ],
+            needs_git=True,
+        )
     if Path(toplevel).resolve() != racket_path:
         raise EnlistError([f"not the repository root; use {toplevel}"])
 
@@ -80,13 +98,16 @@ def survey(path: Path) -> Draft:
         return Draft(racket_path, fields, from_manifest=True)
 
     notes: list[str] = []
-    front = _front_from_remote(_git(racket_path, "remote", "get-url", "origin"))
+    remote = _git(racket_path, "remote", "get-url", "origin")
+    front = _front_from_remote(remote) if remote else "local"
     if front is None:
         notes.append("could not tell the git host from the origin remote: pick a front")
+    elif front == "local":
+        notes.append("no remote: work is reviewed and merged here in the Books (local front)")
     fields: dict[str, Any] = {
         "id": _slug(racket_path.name),
         "name": racket_path.name,
-        "trade": "generic",
+        "trade": _guess_trade(racket_path),
         "git": {"base_branch": _base_branch(racket_path)},
     }
     if front is not None:
@@ -101,8 +122,16 @@ def enlist(
     dossiers_root: Path,
     *,
     actor: str = "don",
+    init_git: bool = False,
 ) -> Racket:
     """Validate the (possibly edited) draft and register the racket unblessed."""
+    if draft.needs_git and not init_git:
+        raise EnlistError(
+            [
+                "this folder isn't a git repository: tick 'initialise git' "
+                "(Capos work on isolated git branches)"
+            ]
+        )
     try:
         m = Manifest.model_validate(draft.fields)
     except ValidationError as exc:
@@ -114,6 +143,8 @@ def enlist(
         raise EnlistError(problems)
 
     dossier = dossier_dir(dossiers_root, m.id)
+    if draft.needs_git:
+        _init_repo(draft.racket_path, m.git.base_branch)
     with transaction(conn):
         existing = rackets_repo.get(conn, m.id)
         if existing is not None:
@@ -143,7 +174,11 @@ def enlist(
 
 ONBOARDING_TITLE = "Onboarding: learn this racket and build its wiki"
 ONBOARDING_BRIEF = """Survey the repo (read_repo, grep_repo) and every document in raw/ (list_raw,
-read_raw). Build the first wiki pages with update_page: `context` (what the racket is for:
+read_raw). If the repo is new or nearly empty, don't invent anything: build `context` and
+`questions` pages from raw/ alone and call_sitdown asking Don what the project is for, who it
+serves and what to build first.
+
+Otherwise build the first wiki pages with update_page: `context` (what the racket is for:
 business, users, goals, constraints), `architecture` (main parts and how they fit), `glossary`
 (domain terms), plus one page per important module or flow. Cite sources on every page. List
 open questions on a `questions` page, and call_sitdown for any Don must answer before real
@@ -238,6 +273,53 @@ def _base_branch(repo: Path) -> str:
     if head:
         return head.removeprefix("origin/")
     return _git(repo, "branch", "--show-current") or "main"
+
+
+_GITIGNORE = """# Added by Borgata when it initialised git here. Keep secrets and bulky files out.
+.env
+.env.*
+*.pem
+*.key
+.DS_Store
+node_modules/
+.venv/
+venv/
+__pycache__/
+dist/
+build/
+"""
+
+
+def _init_repo(path: Path, base: str) -> None:
+    """`git init` a plain folder with a first commit of what's there (secrets and bulky
+    folders ignored), so Capos can branch from it. Only at Don's request (D-030)."""
+    if not (path / ".gitignore").exists():
+        (path / ".gitignore").write_text(_GITIGNORE)
+    who = ["-c", "user.name=Don", "-c", "user.email=don@localhost"]
+    has_identity = _git(path, "config", "user.email") is not None
+
+    def run(*args: str) -> None:
+        out = subprocess.run(
+            ["git", "-C", str(path), *(() if has_identity else who), *args],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if out.returncode != 0:
+            raise EnlistError([f"git {args[0]} failed: {out.stderr.strip()[:300]}"])
+
+    run("init", "-q", "-b", base)
+    has_identity = has_identity or _git(path, "config", "user.email") is not None
+    run("add", "-A")
+    run("commit", "-q", "--allow-empty", "-m", "chore: start tracking with git (Borgata)")
+
+
+def _guess_trade(path: Path) -> str:
+    if (path / "pyproject.toml").is_file() or (path / "requirements.txt").is_file():
+        return "python"
+    if (path / "package.json").is_file():
+        return "web"
+    return "generic"
 
 
 def _slug(name: str) -> str:

@@ -76,9 +76,11 @@ def test_add_racket_problems(settings: Settings, make_repo: MakeRepo, tmp_path: 
     not_git = tmp_path / "plain"
     not_git.mkdir()
     page = books.post("/rackets/survey", {"path": str(not_git)})
-    assert page.status_code == 400 and "not a git repository" in page.text
+    assert page.status_code == 200 and "Initialise git" in page.text  # plain folders are fine
+    missing = books.post("/rackets/survey", {"path": str(tmp_path / "nowhere")})
+    assert missing.status_code == 400 and "not a folder" in missing.text
 
-    repo = make_repo("nohost", remote=None)
+    repo = make_repo("nohost", remote="https://gitlab.example.com/me/x.git")
     page = books.post("/rackets/survey", {"path": str(repo)})
     assert "pick a front" in page.text and "pick one" in page.text
     form = {
