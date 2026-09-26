@@ -5,8 +5,9 @@ invalid tool calls. Same tools, same guards — only the choices are fixed:
 2. Otherwise the highest-priority open job (priority → deadline → age): failed ones are
    retried with the vetting summary as feedback, fresh ones sent at the floor crew with the
    job text as the contract. The graph pauses there until the Capo is back.
-3. On resume: vetting passed → open the PR; failed → leave it for the next tick's retry,
-   or mark it blocked once attempts run out.
+3. On resume: vetting passed → open the PR; failed → leave it for the next tick's retry
+   (escalating per §10). When escalation runs out, the review step blocks the job and asks
+   Don.
 
 Re-running this node on resume must pick the same job, so the choice is keyed off the
 pending record the Capo call left.
@@ -38,15 +39,8 @@ def run(ctx: TickContext) -> str:
         if job.status == "vetting" and (latest_vetting(ctx, job.id) or {}).get("passed"):
             return _open_pr(ctx, job)
     for job in _open_jobs(ctx):
-        if job.status in ("backlog", "ready") or (
-            job.status == "failed" and job.attempts < guards.MAX_ATTEMPTS
-        ):
+        if job.status in ("backlog", "ready", "failed"):
             return _send_and_follow_up(ctx, job, f"{_PREFIX}{job.id}:{job.attempts}")
-        if job.status == "failed":
-            actions.mark_blocked(
-                ctx, actions.MarkBlocked(job_id=job.id, reason="attempts exhausted (fallback)")
-            )
-            return f"blocked {job.id}"
     return "nothing to do"
 
 
@@ -71,12 +65,9 @@ def _send_and_follow_up(ctx: TickContext, job: Job, call_id: str) -> str:
     assert fresh is not None
     if (result.get("vetting") or {}).get("passed"):
         return _open_pr(ctx, fresh)
-    if fresh.attempts >= guards.MAX_ATTEMPTS:
-        actions.mark_blocked(
-            ctx, actions.MarkBlocked(job_id=job.id, reason="attempts exhausted (fallback)")
-        )
-        return f"blocked {job.id}"
-    return f"{job.id} failed vetting; will retry next tick"
+    if fresh.status == "blocked":  # the review step ran out of escalation and asked Don
+        return f"{job.id} blocked; waiting for Don"
+    return f"{job.id} failed; will retry next tick"
 
 
 def _open_pr(ctx: TickContext, job: Job) -> str:

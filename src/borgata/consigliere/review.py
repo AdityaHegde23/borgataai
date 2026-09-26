@@ -10,12 +10,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+from borgata.capo import escalation
 from borgata.capo import turf as turf_mod
 from borgata.capo.dispatcher import allowed_paths_for
 from borgata.consigliere.context import TickContext
 from borgata.db import hits as hits_repo
 from borgata.db import jobs as jobs_repo
-from borgata.db import ledger
+from borgata.db import kickups, ledger
+from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.tx import transaction
 from borgata.vetting.runner import run_vetting
 
@@ -46,6 +48,7 @@ def review_hit(ctx: TickContext, hit_id: str) -> dict[str, Any]:
     }
     _keep_learnings(ctx, hit.id, out["learnings"])
     if hit.status != "succeeded" or not hit.turf_path or not Path(hit.turf_path, ".git").exists():
+        _after_failure(ctx, job.id, out)
         return out
     base = str(ctx.racket.settings.get("git", {}).get("base_branch", "main"))
     branch = turf_mod.branch_for(ctx.racket, job)
@@ -85,7 +88,67 @@ def review_hit(ctx: TickContext, hit_id: str) -> dict[str, Any]:
                 job_id=job.id,
                 detail={"hit": hit.id, "where": "diff"},
             )
+    if not report.passed:
+        _after_failure(ctx, job.id, out)
     return out
+
+
+def _after_failure(ctx: TickContext, job_id: str, out: dict[str, Any]) -> None:
+    """Escalation, in code (§10): tell the agent what's next; when both crews have had their
+    tries, block the job and raise a sit-down so Don decides."""
+    job = jobs_repo.get(ctx.conn, job_id)
+    assert job is not None
+    att = escalation.attempts(ctx.conn, job_id)
+    v = escalation.verdict(
+        att,
+        ctx.racket,
+        escalation.retries_local(ctx.racket, ctx.settings.limits.capo_retries_local),
+    )
+    nxt = {
+        "any": "retry",
+        "claude": "retry (on the Claude crew)",
+        "exhausted": "blocked; Don decides",
+    }[v]
+    out["escalation"] = {
+        "local_failed": att.local_failed,
+        "claude_failed": att.claude_failed,
+        "next": nxt,
+    }
+    if v != "exhausted" or job.status == "blocked":
+        return
+    urgency = "high" if job.critical else "normal"
+    with transaction(ctx.conn):
+        jobs_repo.set_status(ctx.conn, job_id, "blocked")
+        sitdown_id = sitdowns_repo.create(
+            ctx.conn,
+            racket_id=ctx.racket.id,
+            job_id=job_id,
+            thread_id=ctx.racket.id,
+            question=f"'{job.title}' failed on the local and the Claude crew. How should we "
+            "proceed?",
+            options=["Retry with guidance (answer with it)", "Split the job", "Cancel the job"],
+            context=(out.get("vetting") or {}).get("summary") or out.get("exit_reason"),
+            urgency=urgency,
+        )
+        kickups.add(
+            ctx.conn,
+            ctx.racket.id,
+            "blocked",
+            f"{job.title}: escalation exhausted",
+            urgency=urgency,
+        )
+        kickups.add(
+            ctx.conn, ctx.racket.id, "sitdown_required", "A decision is needed.", urgency=urgency
+        )
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "escalation_exhausted",
+            racket_id=ctx.racket.id,
+            job_id=job_id,
+            detail={"sitdown": sitdown_id, "local": att.local_failed, "claude": att.claude_failed},
+        )
+    out["escalation"]["sitdown"] = sitdown_id
 
 
 LEARNINGS_KEPT = 50

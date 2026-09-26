@@ -784,8 +784,8 @@ Code computes the **crew floor** for every hit. The Consigliere may request a st
 | Job `critical = 1` | Claude  |
 | Trade `crew_floor` returns claude (e.g. architecture or shared-schema paths) | Claude  |
 | Trade `sitdown_triggers` match the diff | Sit-down required before PR |
-| Local crew failed vetting `capo_retries_local` times | Claude if `allow_escalation`, else `blocked` |
-| Claude crew failed twice | `blocked` → sit-down; P1 if job is critical |
+| Local crew failed (hit or vetting) `capo_retries_local` times | Claude if `allow_escalation`, else `blocked` + sit-down |
+| Claude crew failed twice | `blocked` + sit-down raised by code (D-015); P1 if job is critical. Don's answer restarts the count |
 | Bank closed (D-004) | Optional Claude requests run locally; Claude-floor jobs wait in the queue |
 
 **Example (adf_dacpac trade):** changes under shared-schema paths or ADF triggers set the floor to Claude *and* require a sit-down before PR.

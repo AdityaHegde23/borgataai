@@ -46,12 +46,18 @@ class SendCapo(BaseModel):
 
 def send_capo(ctx: TickContext, a: SendCapo) -> str:
     """Enqueue a Capo hit and pause until it finishes and vetting has run."""
+    return _dispatch(ctx, a)
+
+
+def _dispatch(ctx: TickContext, a: SendCapo, *, resume_from: str | None = None) -> str:
+    """`resume_from`: the previous hit, whose Claude Code session the retry continues if the
+    crew is unchanged (§8.3)."""
     p = pending(ctx)
     if p and p.get("kind") == "capo" and p.get("call") == ctx.current_call_id:
         hit_id = p["hit"]  # resumed: the hit was already sent
     else:
         job = guards.own_job(ctx, a.job_id)
-        guards.attempts_left(job)
+        guards.attempts_left(ctx, job)
         guards.clean_text(a.contract, "contract", guards.CONTRACT_CAP)
         allowed = guards.allowed_globs(a.allowed_paths)
         if job.status in ("failed", "blocked"):
@@ -63,7 +69,8 @@ def send_capo(ctx: TickContext, a: SendCapo) -> str:
             )
         except DispatchError as exc:
             raise guards.GuardError(str(exc)) from exc
-        set_brief(ctx.settings, queued.hit_id, a.contract, allowed)
+        session = _resumable_session(ctx, resume_from, queued.crew)
+        set_brief(ctx.settings, queued.hit_id, a.contract, allowed, resume_session=session)
         hit_id = queued.hit_id
         with transaction(ctx.conn):
             set_pending(
@@ -93,18 +100,35 @@ def retry(ctx: TickContext, a: Retry) -> str:
     resumed = p and p.get("kind") == "capo" and p.get("call") == ctx.current_call_id
     job = guards.own_job(ctx, a.job_id)
     if not resumed:
-        guards.attempts_left(job)
+        guards.attempts_left(ctx, job)
         if job.status not in ("failed", "vetting", "ready", "backlog"):
             raise guards.GuardError(f"job is {job.status}; nothing to retry")
         with transaction(ctx.conn):
             jobs_repo.set_status(ctx.conn, job.id, "ready")
             ledger.write(ctx.conn, ctx.actor, "job_retry", racket_id=ctx.racket.id, job_id=job.id)
-    contract = (
-        f"{job.description or job.title}\n\n## Feedback from the last attempt\n\n{a.feedback}"
+    last = ctx.conn.execute(
+        "SELECT id FROM hits WHERE job_id = ? AND role = 'capo' AND ended_at IS NOT NULL "
+        "ORDER BY ended_at DESC LIMIT 1",
+        (job.id,),
+    ).fetchone()
+    feedback = (
+        "The last attempt did not pass. Fix it and commit.\n\n"
+        f"## Feedback\n\n{a.feedback}\n\n## The job\n\n{job.description or job.title}"
     )
-    return send_capo(
-        ctx, SendCapo(job_id=job.id, contract=contract[: guards.CONTRACT_CAP], crew=a.crew)
+    return _dispatch(
+        ctx,
+        SendCapo(job_id=job.id, contract=feedback[: guards.CONTRACT_CAP], crew=a.crew),
+        resume_from=last["id"] if last else None,
     )
+
+
+def _resumable_session(ctx: TickContext, hit_id: str | None, crew: str) -> str | None:
+    if not hit_id:
+        return None
+    row = ctx.conn.execute("SELECT crew, session_id FROM hits WHERE id = ?", (hit_id,)).fetchone()
+    if row is None or not row["session_id"] or row["crew"] != crew:
+        return None  # a new crew starts cold: sessions don't carry across models
+    return str(row["session_id"])
 
 
 # ------------------------------------------------------------------ open_pr / mark_blocked

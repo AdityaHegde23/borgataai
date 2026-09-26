@@ -309,11 +309,3 @@ def test_model_down_falls_back(family: Family) -> None:
         ).fetchone()[0]
         == 1
     )
-
-
-def test_fallback_blocks_after_attempts_run_out(family: Family) -> None:
-    job = family.job()
-    family.db.execute("UPDATE jobs SET status = 'failed', attempts = 4 WHERE id = ?", (job.id,))
-    out = tick(family, None, fallback=True)
-    assert out.status == "finished"
-    assert job_status(family, job.id) == "blocked"
