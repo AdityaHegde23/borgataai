@@ -1,0 +1,14 @@
+<section class="panel" id="hit-log"
+  {% if live %}hx-get="/fragments/hits/{{ hit.id }}/log" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  <h2>Log {% if log.source %}<span class="muted small">{{ log.source }}</span>{% endif %}
+    {% if live %}<span class="muted small">· live</span>{% endif %}</h2>
+  <ol class="hitlog">
+  {% for e in log.entries %}
+    <li class="entry e-{{ e.kind }}">
+      <div class="small"><strong>{{ e.title }}</strong></div>
+      {% if e.body %}<pre class="log">{{ e.body }}</pre>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  {% if log.truncated %}<p class="muted small">Showing the first {{ log.entries | length }} events.</p>{% endif %}
+</section>

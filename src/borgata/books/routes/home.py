@@ -21,6 +21,7 @@ def _home(request: Request, **extra: Any) -> dict[str, Any]:
         return {
             "family": queries.family_view(conn),
             "family_sitdowns": queries.family_sitdowns(conn),
+            "questions": queries.questions(conn),
             "rows": queries.board(conn),
             "trades": get_registry().names("trades"),
             "fronts": get_registry().names("fronts"),
@@ -129,6 +130,19 @@ def answer_family_sitdown(
     with db(request) as conn:
         actions.answer_family_sitdown(conn, sitdown_id, answer)
     return back("/")
+
+
+@router.post("/ask")
+def ask(request: Request, question: Annotated[str, Form()]) -> Response:
+    with db(request) as conn:
+        actions.ask_underboss(conn, question)
+    return back("/")
+
+
+@router.get("/fragments/questions", response_class=HTMLResponse)
+def questions_fragment(request: Request) -> Response:
+    with db(request) as conn:
+        return render(request, "_questions.html", {"questions": queries.questions(conn)})
 
 
 @router.post("/family/bank")

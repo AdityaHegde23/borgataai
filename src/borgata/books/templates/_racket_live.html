@@ -35,7 +35,7 @@
         {% for h in hits %}
         {% set s = h.structured %}
         <tr>
-          <td class="mono small">{{ h.hit.id }}<div class="muted">{{ h.hit.started_at | ts }}</div></td>
+          <td class="mono small"><a href="/hits/{{ h.hit.id }}">{{ h.hit.id }}</a><div class="muted">{{ h.hit.started_at | ts }}</div></td>
           <td>{{ h.hit.role }}</td>
           <td>{{ h.hit.crew or "–" }}</td>
           <td class="small">{{ h.hit.model }}</td>

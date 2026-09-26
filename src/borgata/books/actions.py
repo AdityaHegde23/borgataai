@@ -309,3 +309,27 @@ def answer_family_sitdown(conn: sqlite3.Connection, sitdown_id: str, answer: str
             "INSERT INTO family (key, value) VALUES ('underboss_wake', 'don_answer') "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         )
+
+
+def ask_underboss(conn: sqlite3.Connection, question: str) -> str:
+    """Don asks the Underboss something; its next tick (woken now) answers on the home page."""
+    question = question.strip()
+    if not question:
+        raise BooksError("the question is empty")
+    if len(question) > 2000:
+        raise BooksError("keep the question under 2000 characters")
+    import uuid
+
+    qid = "q-" + uuid.uuid4().hex[:10]
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO questions (id, question, created_at) VALUES (?, ?, ?)",
+            (qid, question, now_iso()),
+        )
+        ledger.write(conn, ACTOR, "question_asked", detail={"id": qid})
+        whispers.add(conn, "don_question", payload={"id": qid})
+        conn.execute(
+            "INSERT INTO family (key, value) VALUES ('underboss_wake', 'question') "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+    return qid

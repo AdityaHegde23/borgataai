@@ -6,7 +6,7 @@
     <tbody>
       {% for h in hits %}
       <tr>
-        <td class="mono small">{{ h.hit.id }}</td>
+        <td class="mono small"><a href="/hits/{{ h.hit.id }}">{{ h.hit.id }}</a></td>
         <td>{% if h.hit.racket_id %}<a href="/r/{{ h.hit.racket_id }}">{{ h.racket_name or h.hit.racket_id }}</a>{% else %}<span class="muted">family</span>{% endif %}</td>
         <td>{{ h.hit.role }}</td>
         <td>{{ h.job_title or "–" }}</td>
