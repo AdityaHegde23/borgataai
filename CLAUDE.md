@@ -19,7 +19,8 @@ Phase 0 — Foundation (see `docs/PROJECT.md` §17). Don't build ahead of the cu
 - Never use `--dangerously-skip-permissions` in Capo launches.
 - Each crew plugin builds its hit's environment explicitly from an allowlist; local-crew `ANTHROPIC_*` variables must never leak into Claude-crew hits.
 - No secrets in code, config, manifests, dossiers, contracts, kick-ups or logs. Use the macOS Keychain via `keyring`. Omertà (secret scan) runs on every diff.
-- Newly recruited rackets are always registered with `blessed = 0`.
+- Enlisted rackets are always registered with `blessed = 0`; a racket's own manifest can't bless it.
+- Borgata never writes into a racket repo except through a Capo's job branch. Dossiers live outside racket repos (`dossiers_root`); `raw/` is read-only to every agent, and only that racket's Consigliere writes its wiki.
 
 ## Modularity
 
@@ -45,7 +46,8 @@ uv run pytest                    # tests
 uv run ruff check . && uv run ruff format --check .
 uv run pyright
 uv run borgata db migrate        # apply migrations
-uv run borgata recruit           # register rackets under RACKETS_ROOT (unblessed)
+uv run borgata enlist <path>     # add a racket (unblessed) and create its dossier
+uv run borgata recruit           # daily check: archive rackets whose repo is gone
 uv run borgata bless <racket>    # enable a racket
 uv run borgata roll-call         # list rackets, jobs and hits
 uv run borgata lay-low [--now]   # global pause (--now kills running hits)
@@ -72,6 +74,11 @@ Hybrid, and a small version of Borgata's own model:
   It runs `qwen3.8:27b` through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
 - **Nothing from Qwen merges without review.** Claude reviews the job branch (`git log -p main..agent/<slug>`), runs tests, ruff and pyright, and fixes or re-delegates. Merging is Don's call.
 - Qwen prompts must be self-contained: name the files, the spec section, the acceptance check, and what not to touch.
+
+## Tracking
+
+- Every task gets a GitHub issue on `AdityaHegde23/borgataai` with its phase milestone (`Phase N — …`), including small ones. Commits and PRs reference it (`Closes #N`).
+- Work lands through a branch and PR; Don merges.
 
 ## Claude Code memory
 

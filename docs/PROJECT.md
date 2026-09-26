@@ -10,7 +10,7 @@
 
 ## 1. Purpose
 
-Borgata is a local-first, always-on multi-agent system that takes over day-to-day building work across many isolated projects, called **rackets**. Each racket is any git repository with a `.borgata/racket.yaml` manifest.
+Borgata is a local-first, always-on multi-agent system that takes over day-to-day building work across many isolated projects, called **rackets**. Each racket is a git repository Don enlists by giving Borgata its path (§8.7).
 
 Agents do the work around the clock. Don gets a high-level picture of what's happening, answers decisions only when asked, and approves anything that ships.
 
@@ -51,15 +51,16 @@ Agents do the work around the clock. Don gets a high-level picture of what's hap
 | **Don** | The human | Everything | Bless rackets, approve PRs, answer sit-downs, set flags, add jobs, lay low | — |
 | **Underboss** | Deterministic engine (**no LLM**) + agent with its own dossier (§3.2) | All kick-ups, the Books' state, family rules, its own dossier | Schedule, pause/resume, send orders to Consiglieres, raise family sit-downs, write the Morning Word, word P1s | Read racket dossiers or context, see sit-down details, write code, decide P1s |
 | **Consigliere** | LLM agent in a guarded LangGraph shell, one per racket (§8.2) | Its own racket only | Plan, split jobs, write contracts, send Capos, review hits, open PRs after vetting, keep the dossier, call sit-downs, kick up | See other rackets, merge, deploy, bypass guards |
-| **Capo** | Claude Code headless hit on its own turf (git worktree) | Its contract + its turf | Write code, run tests, spawn soldiers, commit to its job branch | Push to protected branches, touch other turf |
+| **Capo** | Claude Code headless hit on its own turf (git worktree) | Its contract, its turf, its racket's dossier (read-only) | Write code, run tests, spawn soldiers, commit to its job branch, read its racket's dossier | Push to protected branches, touch other turf, edit the dossier |
 | **Soldier / Made man** | Claude Code subagents | What the Capo gives it | Specialised sub-work | Anything outside the Capo's permissions |
 | **Associate** | MCP server or tool, enabled per racket | — | DB access, web search, misc tools | Exist in a racket that hasn't enabled it |
 | **Lookout** | Separate deterministic daemon, **no LLM** | The Underboss engine heartbeat | Send P1 if the engine goes quiet | Anything else |
-| **Recruiter** | Deterministic daily job | `RACKETS_ROOT` | Register new rackets **unblessed** | Bless a racket |
+| **Recruiter** | Deterministic: enlist + daily check | The paths Don gives it | Enlist rackets **unblessed**, create their dossier, archive vanished ones | Bless a racket, write into a racket repo |
 
 ### 3.1 Don
 
-- Blesses rackets (`blessed = 1`) and sets flags on the Books: priority, crew, deadline, associates.
+- Enlists rackets by pasting a repo path on the Books (or `borgata enlist <path>`), then blesses them (`blessed = 1`) and sets flags: priority, crew, deadline, associates.
+- Drops business documents, specs and notes into a racket's dossier `raw/` folder; the Consigliere turns them into the racket's wiki.
 - Adds jobs on a racket's page. The Consigliere picks them up on its next tick.
 - Answers sit-downs on the racket page.
 - Approves or rejects PRs on the racket's front (git host).
@@ -137,7 +138,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 ┌────────────────────────────────┴───────────────┴──────────────────────┐
 │ UNDERBOSS  engine (no LLM)  queue · ticks · timeouts · P1 rules       │
 │            agent (LLM)      own dossier · orders · Morning Word · P1 text│
-│   ├─ Recruiter (daily)      registers new rackets, unblessed          │
+│   ├─ Recruiter              enlists rackets Don adds, unblessed       │
 │   └─ Lookout (separate)     P1 if the Underboss heartbeat is stale    │
 └───────────────▲──────────────────────────────┬────────────────────────┘
       kick-ups  │                              │ whisper / resume
@@ -164,7 +165,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 | Underboss engine | launchd daemon, `KeepAlive` | Single writer for dispatch decisions; 60 s tick |
 | Underboss agent | Invoked by the engine (§8.9) | Short-lived ticks; state in checkpoints + its dossier |
 | Lookout | launchd daemon, separate | Checks Underboss heartbeat; P1 if stale |
-| Recruiter | launchd calendar job, daily | Also `borgata recruit` |
+| Recruiter | Library (enlist) + launchd daily check | `borgata enlist <path>`, `borgata recruit` |
 | Consigliere runtime | Invoked by the Underboss per tick | Short-lived; state in checkpoints |
 | Capo dispatcher | Invoked by the Underboss | Subprocess per hit with wall-clock timeout |
 | The Books | FastAPI, launchd daemon | Kanban; reads/writes the same SQLite; SSE live updates |
@@ -202,12 +203,20 @@ class Crew(Protocol):
     def claude_args(self, budget_usd: float | None) -> list[str]: ...
 
 class Front(Protocol):
+    name: str
     def open_pr(self, repo: Path, branch: str, base: str, title: str, body: str) -> str: ...
     def pr_state(self, pr_url: str) -> PrState: ...
 
 class WireChannel(Protocol):
+    name: str
     def send(self, message: str, *, urgent: bool) -> bool: ...
+
+class VettingStep(Protocol):
+    name: str
+    def run(self, turf: Path, spec: VettingStepSpec) -> VettingResult: ...
 ```
+
+Value types (`VettingStepSpec`, `VettingResult`, `PrState`) live in `protocols.py`; `Racket`, `Job` and `CrewName` in `borgata/models.py`. The registry refers to built-ins by dotted path and imports them lazily; listing plugin names never imports third-party code, and an entry point can't shadow a built-in name. The `github` and `azure_devops` fronts are registered from Phase 0 so manifests validate; their PR methods arrive in Phase 3.
 
 Rules:
 - A racket's manifest picks its `trade` and `front`; crews are selected per hit (§9).
@@ -267,9 +276,9 @@ Application-layer services only (if any). Containers reach Ollama at `http://hos
 
 ## 7. Data model
 
-### 7.1 Racket manifest
+### 7.1 Racket spec and optional manifest
 
-Every racket has a manifest at `<racket_path>/.borgata/racket.yaml`. The Recruiter only registers folders under `RACKETS_ROOT` that contain one.
+A racket's fields are set when Don enlists it (§8.7). A racket *may* carry a manifest at `<racket_path>/.borgata/racket.yaml` with the same schema; if present, enlisting starts from it. Most rackets won't have one, so Borgata never needs to write into a racket repo.
 
 ```yaml
 # EXAMPLE: a data-engineering racket using the example adf_dacpac trade.
@@ -280,16 +289,15 @@ front: azure_devops              # plugin (§5): github | azure_devops
 description: >
   New pipelines and schema changes on an existing ADF + dacpac codebase.
 priority: P2                     # default; Don can override on the Books
-blessed: false                   # always false on recruitment; Don blesses
+blessed: false                   # ignored: enlisted rackets are always unblessed
 crew: local                      # default Capo crew: local | claude 
 consigliere_crew: local          # the Consigliere's own model
 allow_escalation: true           # may auto-escalate to the Claude crew
 deadline: 2026-12-31             # optional
 
-paths:                           # relative to racket root
-  context: .borgata/context.md   # what the racket is, architecture, domain
+paths:                           # optional files in the repo, relative to racket root;
+  context: .borgata/context.md   #   raw sources for the dossier (§7.4) if they exist
   rules:   .borgata/rules.md     # conventions, do/don't, definition of done
-  dossier: .borgata/dossier/     # kept by the Consigliere
 
 associates: []                   # e.g. [web_search, dev_db_readonly]
 
@@ -317,9 +325,11 @@ old_jobs:                        # where to look for similar past work (§12)
   sources: [adf/pipeline/, src/Database/]
 ```
 
-A minimal manifest for a generic racket is just `id`, `name`, `trade: generic`, `front`, and `git.base_branch`; everything else has defaults.
+Unset `limits` fall back to the family defaults in `config/borgata.toml`. Unknown keys are rejected, and every path must stay inside the racket folder (checked after resolving symlinks).
 
-The Books show and edit the same fields. **The database is authoritative after recruitment**; the manifest seeds it. `borgata sync <racket-id>` re-imports manifest changes explicitly.
+Enlisting needs only `id`, `name`, `trade: generic`, `front`, and `git.base_branch`, and the Recruiter suggests all of them from the repo; everything else has defaults.
+
+The Books show and edit the same fields. **The database is authoritative after enlisting**; a manifest only seeds it. `borgata sync <racket-id>` re-imports manifest changes explicitly.
 
 ### 7.2 SQLite schema (`data/borgata.db`, WAL mode)
 
@@ -348,7 +358,7 @@ CREATE TABLE rackets (
   racket_path      TEXT NOT NULL,
   context_path     TEXT NOT NULL,
   rules_path       TEXT NOT NULL,
-  dossier_path     TEXT NOT NULL,
+  dossier_path     TEXT NOT NULL,                   -- <dossiers_root>/<id>/, outside the repo
   associates       TEXT NOT NULL DEFAULT '[]',      -- JSON array
   settings         TEXT NOT NULL DEFAULT '{}',      -- JSON: git, vetting, capo_tools, limits, old_jobs
   last_progress_at TEXT,
@@ -484,7 +494,7 @@ CREATE TABLE family (
 );
 ```
 
-Migrations live in `migrations/NNN_name.sql`, applied by `borgata db migrate`. All timestamps are ISO-8601 UTC.
+Migrations live in `migrations/NNN_name.sql`, applied by `borgata db migrate`, each in one transaction with its ledger row; the applied version is tracked in `PRAGMA user_version`. The connection pragmas above are set by `borgata.db.connection`, not by the migration. All timestamps are ISO-8601 UTC.
 
 **Atomic job checkout** (prevents double-dispatch):
 
@@ -499,19 +509,45 @@ WHERE id = :job_id AND status = 'ready';
 
 Stored in a **separate** file, `data/checkpoints.db`, via `SqliteSaver`, so graph internals never mix with the app schema. `thread_id = racket_id` for the Consigliere's main thread.
 
-### 7.4 Dossier (racket memory)
+### 7.4 Dossier (racket knowledge base)
 
-Two layers, both owned by that racket's Consigliere:
+Each racket has a dossier: the knowledge base its Consigliere keeps so that every Capo starts with expert knowledge of the racket (business context, domain, architecture, decisions, gotchas, and for R&D rackets the experiments so far) without loading everything into context. It follows Karpathy's *LLM wiki* pattern: raw sources are compiled once into a linked markdown wiki that grows with every job, instead of being searched and re-read from scratch each time.
 
-- **Structured (SQLite `dossier`, namespace `racket:<id>`):** facts the Consigliere reads through its tools: current focus, known blockers, last N decisions (ids), conventions discovered.
-- **Curated markdown (`dossier_path`, inside the racket repo):** human-readable, human-editable:
-  - `state.md` — current summary of the racket, regenerated at the end of each tick that changed something.
-  - `decisions.md` — append-only decision log (date, decision, why, who decided).
-  - `learnings.md` — gotchas and patterns (e.g. "the build fails if X; always do Y").
+It lives **outside the racket repo**, at `<dossiers_root>/<racket_id>/` (default `data/dossiers/`), so business documents never land in a repo other people can see:
 
-**Underboss dossier** (namespace `underboss` + `data/underboss/dossier/`, owned by the Underboss agent): `state.md` (the cross-racket picture), `decisions.md` (orders given, pauses, why), `learnings.md` (how Don likes things run). Built only from kick-ups, the Books' state and Don's input, so it never holds racket internals.
+```
+<dossiers_root>/<racket_id>/
+├── raw/            Don's sources: business docs, specs, notes, papers. Read-only to every agent.
+└── wiki/           Kept by the Consigliere. Markdown, human-readable and human-editable.
+    ├── index.md    Catalog: one line per page. The only page loaded at every muster.
+    ├── log.md      Append-only: ingests, lint runs, decisions (parseable prefixes).
+    ├── context.md  What the racket is for: business context, users, goals, constraints.
+    └── …           One page per topic: modules, data flows, domain terms, decisions, gotchas, experiments.
+```
 
-Rules: the Consigliere updates the dossier after every job. `learnings.md` is capped (e.g. 300 lines) and compacted weekly. The Capo never receives whole dossier files, only the excerpts the Consigliere puts in its contract. No secrets in the dossier, ever.
+Other raw sources are referenced, not copied: the racket repo (and its optional `context.md`/`rules.md`), git history, hit results and Capo `learnings`, sit-down answers, PR feedback, Underboss orders.
+
+**Pages.** Small (about 1,500 tokens at most; split when bigger), with YAML frontmatter (`kind`, `summary`, `sources`, `updated`) and `[[page]]` links. Every claim cites its source (raw file, commit, hit id, sit-down id), so lint can find stale pages.
+
+**Graph and search (derived, rebuildable).** On every write, code parses the pages into SQLite: page metadata, a link table (links and backlinks) and an FTS5 full-text index. The markdown is the source of truth; the index can be rebuilt from it at any time. Phase 7 adds embeddings (`sqlite-vec`) for hybrid search.
+
+**Operations** (ingest, query, lint):
+- **Ingest:** at onboarding (§8.7), when Don adds a raw file (whisper `raw_added`), and in `wrap_up` after every job (hit result, `learnings`, PR feedback). The Consigliere reads the source, updates the few pages it affects, adds links, updates `index.md` and appends to `log.md`. Large or binary raw files (PDF, docx, …) are converted to text by code and ingested in chunks.
+- **Query:** agents navigate instead of loading everything: `index.md` → `search_dossier` (BM25) → `read_page` → `page_neighbors` (links and backlinks). Useful answers are filed back as pages.
+- **Lint:** weekly and after ingests. Code checks broken links, orphan pages, missing frontmatter, oversized pages, and pages whose sources changed since `updated`. The findings become a task for the Consigliere to fix contradictions and stale claims.
+
+**Why not a graph database.** This design suits the local crew. Retrieval is deterministic (full-text search plus link walks) and works when the model is down. The model only reads small pages and writes prose through validated tool calls; it never has to generate Cypher or SQL, which a 27B model does unreliably. Context stays bounded however much the racket's knowledge grows. And it is just files plus SQLite, readable and editable by Don, with no extra service to run.
+
+**Who uses it.**
+- The **Consigliere** reads and writes it through its tools (§8.2.1).
+- **Capos** get it read-only: the contract includes the pages the Consigliere picked, and the hit is launched with `--add-dir <dossier>` plus deny rules for writing there, so a Capo can follow links itself (its system prompt says "start at `wiki/index.md`"). Capos report what they learned in their result's `learnings` field; only the Consigliere writes pages.
+- **Don** drops files into `raw/` (on the Books or in Finder) and may edit any page.
+
+**Structured facts** (SQLite `dossier`, namespace `racket:<id>`): small machine-read state that isn't prose (current focus, known blockers, recent decision ids).
+
+**Underboss dossier** (`<dossiers_root>/underboss/`, namespace `underboss`, owned by the Underboss agent): the same wiki pattern, with pages such as the cross-racket picture, orders given and why, and how Don likes things run. Its only sources are kick-ups, the Books' state and Don's input, so it never holds racket internals.
+
+**Guards (in code):** the namespace is bound when tools are built; links can't leave the namespace; Omertà scans every write; pages are size-capped; `raw/` is read-only to every agent; no secrets, ever.
 
 ---
 
@@ -540,7 +576,7 @@ The Consigliere is an LLM agent. LangGraph is only the **shell**: it loads state
 ```
 wake(whisper)
    │
-muster        deterministic: racket row, open jobs, recent hits, dossier summary,
+muster        deterministic: racket row, open jobs, recent hits, dossier index.md,
    │          resume value (hit result or Don's answer), pending Underboss orders → compact situation brief
    ▼
 ┌─► agent     LLM with the racket-scoped toolset bound; decides the next step
@@ -552,7 +588,7 @@ muster        deterministic: racket row, open jobs, recent hits, dossier summary
 └─────┴──────────────────────────────────────────────────────◄─────┘
       │ end_tick, or step/token/time budget exhausted
       ▼
-wrap_up       deterministic: refresh state.md, ensure a kick-up exists, write ledger, checkpoint
+wrap_up       ingest the tick's results into the wiki (§7.4), ensure a kick-up exists, ledger, checkpoint
 ```
 
 Resume with `graph.invoke(Command(resume=value), config={"configurable": {"thread_id": racket_id}})`.
@@ -565,7 +601,9 @@ All tools are constructed per tick with the racket bound in. None of them takes 
 |---|---|---|
 | `list_jobs(status?)` | Jobs for this racket | — |
 | `read_job(job_id)` | Job detail, attempts, past hits, PR feedback | Job must belong to this racket |
-| `read_dossier(key? \| file?)` | Structured facts or a markdown file excerpt | Only this racket's namespace/path |
+| `search_dossier(query)` / `read_page(page)` / `page_neighbors(page)` | Find and read wiki pages, follow links and backlinks (§7.4) | Only this racket's dossier; size caps |
+| `read_raw(file, range?)` | Read one of Don's raw sources (converted to text) | Only this racket's `raw/`; read-only |
+| `read_facts(key?)` | Structured facts | Only this racket's namespace |
 | `read_repo(path, range?)` / `grep_repo(pattern)` | Read-only look at the racket repo | Path resolved and confined to `racket_path`; size caps |
 | `search_old_jobs(query)` | Closest past changes (§12) | This racket's index only |
 | `create_job(title, description, parent_id?, priority?)` | Add or split jobs (`source = consigliere`) | Max N new jobs per tick |
@@ -576,7 +614,7 @@ All tools are constructed per tick with the racket bound in. None of them takes 
 | `retry(job_id, feedback)` | Re-send the Capo with `--resume` and the failure output | Counts as an attempt; crew rules (§10) |
 | `mark_blocked(job_id, reason)` | Give up on a job | Kicks up `blocked` |
 | `call_sitdown(job_id?, question, options, urgency)` | Create a sit-down, **interrupt** | Question and context stay on the racket page |
-| `update_dossier(key \| file, content)` | Write facts, append decisions, add learnings | Omertà scan; `learnings.md` cap |
+| `update_page(page, content, sources)` / `set_fact(key, value)` | Write or split a wiki page (index, links and log updated by code), or a structured fact | Omertà scan; page size cap; links stay in the namespace; `raw/` can't be written |
 | `kick_up(kind, summary, urgency)` | Report to the Underboss | Length cap; Omertà scan; no sit-down details |
 | `end_tick(summary)` | Finish the tick | — |
 
@@ -589,8 +627,8 @@ All tools are constructed per tick with the racket bound in. None of them takes 
 
 #### 8.2.3 Prompting
 
-- System prompt: `config/consigliere/prompts/system.md` + the trade's `contract_hints()` + the racket's `rules.md`. Context, dossier and code come in **through tools**, not dumped into the prompt.
-- The contract written by `send_capo` follows a template (`config/consigliere/prompts/contract.md`): goal, acceptance criteria, allowed paths, relevant dossier excerpts, closest old jobs, vetting that will run.
+- System prompt: `config/consigliere/prompts/system.md` + the dossier conventions (`config/consigliere/prompts/dossier.md`) + the trade's `contract_hints()` + the racket's `rules.md`. Context, dossier and code come in **through tools**, not dumped into the prompt.
+- The contract written by `send_capo` follows a template (`config/consigliere/prompts/contract.md`): goal, acceptance criteria, allowed paths, the relevant dossier pages, closest old jobs, vetting that will run.
 
 #### 8.2.4 Deterministic fallback
 
@@ -612,12 +650,13 @@ claude -p "$(cat .borgata/contract.md)" \
   --allowedTools "Read Edit Write Glob Grep Bash(git *) Bash(pytest *) ..." \
   --disallowedTools "Bash(git push *) Bash(curl *) Bash(rm -rf *)" \
   --mcp-config .borgata/generated/mcp.json --strict-mcp-config \
+  --add-dir "$DOSSIER"                # read-only: Edit/Write under it are denied
   --append-system-prompt "$(cat <borgata>/config/capo/system.md)" \
   --max-budget-usd "$BUDGET"          # Claude crew only
 ```
 
 6. The Underboss enforces the wall-clock timeout and stall detection on the subprocess (§9).
-7. On exit: store `session_id`, tokens, cost and structured result in `hits`; whisper `hit_finished`.
+7. On exit: store `session_id`, tokens, cost and structured result (including `learnings`) in `hits`; whisper `hit_finished`.
 8. Turf is kept until the job reaches `done` or `cancelled`, then removed.
 
 **Never** use `--dangerously-skip-permissions`. Per-racket additions come from `capo_tools` in the manifest and are merged with the defaults in `config/capo/tools.toml`. Verify flags against `claude --help` for the installed version.
@@ -656,13 +695,20 @@ The Underboss engine evaluates these rules every tick. The Underboss agent only 
 - **Fallback:** if the primary channel fails, retry, then use the next channel (e.g. `ntfy`). The Lookout uses its own minimal sender so it doesn't depend on the Underboss.
 - Everything that isn't P1 goes to the Books only.
 
-### 8.7 Recruiter (daily scan)
+### 8.7 Recruiter (enlisting rackets)
 
-- launchd calendar job, daily at 07:00 (configurable), plus `borgata recruit` on demand.
-- Scans `RACKETS_ROOT` for `.borgata/racket.yaml`.
-- New rackets are registered with `blessed = 0`. **An agent never starts work because a folder appeared.** Don blesses with `borgata bless <racket-id>` or on the Books.
-- Missing rackets (folder gone) are marked `archived`, not deleted.
-- Validates the manifest, including that its `trade` and `front` plugins exist; invalid manifests appear as warnings on the Books.
+Don adds rackets; Borgata never picks up a folder on its own.
+
+1. **Add.** Don pastes a repo path on the Books' home page (or runs `borgata enlist <path>`) and presses enter.
+2. **Survey** (code). The path must be the root of a git repository. The Recruiter drafts the fields: `id` and `name` from the folder, `front` from the `origin` remote (e.g. github.com → `github`, dev.azure.com → `azure_devops`), `base_branch` from `origin/HEAD` (else the current branch), `trade` (`generic` unless the repo has a manifest or a registered trade recognises it). If the repo has a `.borgata/racket.yaml` (§7.1), that is the draft.
+3. **Confirm.** The Books show the draft as a form; Don fixes anything and confirms. Anything survey couldn't work out (e.g. an unknown git host) must be picked.
+4. **Enlist** (code). The Recruiter validates the fields, checks that the `trade` and `front` plugins exist and that the id and folder aren't already registered, registers the racket with `blessed = 0`, creates its dossier skeleton (§7.4), writes the ledger, and opens the racket page. Nothing is written into the racket repo.
+5. **Brief the family.** On the racket page Don sets flags and drops business docs into the dossier's `raw/`.
+6. **Bless.** When Don blesses the racket, the Consigliere's first job is **onboarding**: survey the repo and `raw/`, build the first wiki pages (`context.md`, architecture, domain terms, open questions), and call a sit-down for anything it can't work out. Normal jobs follow.
+
+**An agent never starts work because a folder appeared, and a racket's own manifest can't bless it.**
+
+**Daily check** (launchd, 07:00, also `borgata recruit`): rackets whose folder or git repo is gone are marked `archived`, not deleted.
 
 ### 8.8 Morning Word (daily briefing)
 
@@ -678,7 +724,7 @@ The engine wakes the agent: each morning (Morning Word), when a kick-up is `bloc
 |---|---|---|
 | `roll_call()` | Rackets with status, flags, job counts by status, running hits, bank spend | No job descriptions, no racket context |
 | `read_kickups(racket?, since?, kind?)` | Kick-ups | — |
-| `read_dossier(key \| file?)` / `update_dossier(...)` | Its own dossier | `underboss` namespace only; Omertà scan |
+| `search_dossier` / `read_page` / `update_page(...)` | Its own dossier wiki (§7.4) | `underboss` namespace only; Omertà scan; page size cap |
 | `send_order(racket_id, text, urgency)` | Whisper an **order** to one Consigliere, shown in its next muster (e.g. "deadline Friday: finish the export job first") | Length cap; Omertà scan; ledgered; the Consigliere treats it as input, and its own guards still apply |
 | `wake_consigliere(racket_id)` | Run that Consigliere's tick early | Concurrency limits still apply |
 | `pause_racket` / `resume_racket(racket_id, reason)` | Stop or restart new work for one racket | Can't bless/unbless; Don can override |
@@ -774,6 +820,7 @@ In many rackets, new jobs resemble work already in the codebase. Handing the Cap
 FastAPI + Jinja2 + HTMX, live updates over Server-Sent Events. Reads and writes the same SQLite. Local only (bind to `127.0.0.1`); remote access later via Tailscale if needed.
 
 **Home (the Underboss view)**
+- **Add racket:** a path box. Enter runs the survey and shows the draft form; confirming enlists the racket (unblessed) and opens its page (§8.7). Empty until the first racket is added.
 - Morning Word.
 - One row per racket: priority, status, blessed, crew, deadline, and three columns: **Done today · In progress · Upcoming**.
 - Badges: sit-downs open (count only), blocked, stale, running hits.
@@ -781,12 +828,12 @@ FastAPI + Jinja2 + HTMX, live updates over Server-Sent Events. Reads and writes 
 
 **Racket page (the Consigliere view)**
 - Flags: blessed, priority, crew, consigliere crew, allow escalation, deadline, associates. Edits whisper `flag_changed`.
-- Paths: racket, context, rules, dossier (read-only display, links open in editor).
+- Paths: racket, dossier (read-only display, links open in editor).
 - Job list with an **Add job** form (source = `don`; whispers `job_added`).
 - Open sit-downs with question, context, options and an answer box.
 - Recent hits: crew, model, duration, cost, result, log link, PR link.
 - Consigliere tick log: the agent's tool calls per tick (from the ledger).
-- Dossier viewer: `state.md`, `decisions.md`, `learnings.md`.
+- Dossier: upload or drop files into `raw/` (whispers `raw_added`); browse and edit wiki pages with their links and backlinks; last lint findings.
 
 **Hits page:** all running and queued hits across rackets, with kill buttons.
 
@@ -842,11 +889,12 @@ borgata/
 ├── migrations/
 │   └── 001_init.sql
 ├── src/borgata/
-│   ├── cli.py                     # typer: recruit, bless, sync, db, send, lay-low, resume, roll-call
+│   ├── cli.py                     # typer: enlist, recruit, bless, sync, db, send, lay-low, resume, roll-call
 │   ├── config.py                  # pydantic-settings
 │   ├── db/                        # connection, repositories, migrations runner
-│   ├── manifest.py                # racket.yaml schema + loader
-│   ├── recruiter.py
+│   ├── manifest.py                # racket spec schema + optional racket.yaml loader
+│   ├── recruiter.py               # survey, enlist, daily check
+│   ├── dossier.py                 # dossier folders on disk (wiki tools live with each agent)
 │   ├── underboss/
 │   │   ├── engine/                # NO LLM IMPORTS (enforced by test)
 │   │   │   ├── loop.py
@@ -892,7 +940,7 @@ borgata/
 │       └── templates/
 ├── launchd/                       # plists: underboss, lookout, books, recruiter
 ├── bench/                         # replay benchmark (§18)
-├── data/                          # gitignored: borgata.db, checkpoints.db, logs/
+├── data/                          # gitignored: borgata.db, checkpoints.db, logs/, dossiers/
 └── tests/
 ```
 
@@ -925,8 +973,8 @@ borgata/
 Each phase ends with its acceptance criteria met and tests green. Don't start a phase before the previous one is accepted.
 
 **Phase 0 — Foundation**
-Repo skeleton, config, migrations, manifest schema, plugin protocols + registry (with `generic` trade), Recruiter, CLI (`recruit`, `bless`, `db migrate`, `roll-call`).
-✅ `borgata recruit` registers test rackets unblessed; invalid manifests (including unknown plugins) are reported; `roll-call` lists rackets; dependency-direction and no-LLM tests pass.
+Repo skeleton, config, migrations, racket spec schema, plugin protocols + registry (with `generic` trade), Recruiter (survey, enlist, daily check, dossier skeleton), CLI (`enlist`, `recruit`, `bless`, `db migrate`, `roll-call`).
+✅ `borgata enlist <path>` registers a test repo unblessed with its dossier skeleton and writes nothing into the repo; invalid input (not a repo, unknown plugins, duplicate id or folder, escaping paths) is refused with the reason; `recruit` archives vanished rackets; `roll-call` lists rackets; dependency-direction and no-LLM tests pass.
 
 **Phase 1 — Capo dispatcher**
 Turf, contract file, crew plugins (`local_ollama`, `claude`), headless launch, result capture, hit logging. Manual trigger: `borgata send capo <job-id> --crew local|claude`.
@@ -937,11 +985,11 @@ Whisper consumption, queue ordering, atomic checkout, concurrency limits, timeou
 ✅ Kill a hit mid-way, reboot the Mac: state is correct afterwards; no job is double-dispatched under a concurrency test.
 
 **Phase 3 — Consigliere**
-Guarded shell with SQLite checkpoints, toolset and guards from §8.2, both interrupts, deterministic fallback, dossier upkeep, kick-ups.
+Guarded shell with SQLite checkpoints, toolset and guards from §8.2, both interrupts, deterministic fallback, kick-ups. Dossier wiki (§7.4): page/link/FTS index, ingest, lint, onboarding job, read-only dossier for Capos.
 ✅ End-to-end on a test repo: Don adds a job → agent sends a Capo → vetting → PR opened. A sit-down pauses the graph and resumes correctly. Guard tests: the agent can't open a PR with failing vetting, can't go below the crew floor, can't read outside its racket, and falls back deterministically when the model returns garbage.
 
 **Phase 4 — The Books**
-Home, racket page, hits page, SSE live updates, flag editing, add job, sit-down answering, tick log.
+Home, racket page, hits page, SSE live updates, flag editing, add job, sit-down answering, tick log, Add racket (survey → form → enlist), dossier `raw/` upload and wiki viewer.
 ✅ Everything in §13 works against live data.
 
 **Phase 5 — Vetting and escalation**
@@ -953,7 +1001,7 @@ Underboss agent shell, tools and dossier; Morning Word; orders to Consiglieres; 
 ✅ Each P1 rule in §8.6 fires in a test, including with the agent's model down; duplicates are suppressed; stopping the engine triggers the Lookout P1; an order from the Underboss reaches the right Consigliere and nowhere else.
 
 **Phase 7 — Associates and old jobs**
-Associate registry, generated MCP config, `--strict-mcp-config` enforcement; lexical then semantic old-job retrieval.
+Associate registry, generated MCP config, `--strict-mcp-config` enforcement; lexical then semantic old-job retrieval; embeddings for dossier search.
 ✅ A racket without an associate can't use it; contracts include relevant past work.
 
 **Phase 8 — Replay benchmark**
@@ -996,6 +1044,8 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.
 - [ ] Which front (git host) each racket uses.
+- [ ] Where `dossiers_root` should live and how it's backed up (default `data/dossiers/`, local and gitignored; could be its own private repo). It may hold business documents.
+- [ ] Which converter turns raw PDFs/docx into text for ingest (e.g. `markitdown` or `pandoc`), and page-size and lint thresholds.
 - [ ] Whether existing external alerting daemons stay separate (default: yes) or feed into Borgata as read-only sources.
 - [ ] Later: whether to expose the Consigliere as a Paperclip adapter instead of running our own Books.
 
@@ -1015,8 +1065,9 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 | Made man | A named, reusable subagent defined in a file |
 | Associate | Optional per-racket tool (MCP server) |
 | Lookout | Watchdog for the Underboss engine |
-| Recruiter | Daily project scanner |
-| Racket | A managed project (git repo with a manifest) · table `rackets` |
+| Recruiter | Enlists the rackets Don adds; daily check archives vanished ones |
+| Enlist | Register a racket from its path, unblessed |
+| Racket | A managed project (a git repo Don enlisted) · table `rackets` |
 | Blessed | Enabled by Don · column `blessed` |
 | Trade | Project-type plugin (vetting, crew floor, sit-down triggers) |
 | Crew | Model backend / tier plugin: `local` (Qwen via Ollama) or `claude`  |
@@ -1027,7 +1078,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 | Turf | A Capo's git worktree |
 | Kick-up | A report from a Consigliere to the Underboss · table `kickups` |
 | Sit-down | A HITL request waiting for Don · table `sitdowns` |
-| Dossier | A racket's memory · table `dossier` + `.borgata/dossier/` |
+| Dossier | A racket's knowledge base: `raw/` sources + a linked markdown wiki, outside the repo · `<dossiers_root>/<id>/` + table `dossier` |
 | Whisper | A wake-up event · table `whispers` |
 | Ledger | Append-only audit log · table `ledger` |
 | The Wire | Notifier; a wire is a sent notification · table `wires` |
@@ -1047,6 +1098,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 ## 21. References and inspiration
 
 - **Paperclip** (MIT): orchestration for agent "companies" with org charts, tickets, heartbeats, budgets and approvals. Inspiration for the Books, atomic checkout and budgets. If code is copied, keep its licence notice in `THIRD_PARTY_NOTICES.md`.
+- **Karpathy, "LLM Wiki"** (gist, April 2026): raw sources compiled into a persistent, linked markdown wiki with ingest/query/lint operations. Basis for the dossier (§7.4).
 - **LangGraph** docs: persistence/checkpointers, tool-calling agents, `interrupt()` inside tools, `Command(resume=...)`.
 - **Claude Code** docs: headless mode (`-p`), subagents, MCP configuration, permission settings. Check `claude --help` for the installed version's flags.
 - **Ollama** docs: Modelfiles, environment variables, tool calling, Anthropic-compatible API.

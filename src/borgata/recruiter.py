@@ -1,0 +1,207 @@
+"""The Recruiter: enlists the rackets Don adds, and archives ones that vanish (§8.7).
+
+Deterministic, no LLM. Don adds a racket by giving its path (on the Books or with
+`borgata enlist`). `survey` inspects the repo and drafts the racket's fields; Don reviews
+them; `enlist` validates and registers the racket, **always unblessed**, and creates its
+dossier folder. Nothing is written into the racket repo. The daily `check_rackets` archives
+rackets whose folder or git repo is gone (never deletes them).
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from borgata.db import ledger
+from borgata.db import rackets as rackets_repo
+from borgata.db.tx import transaction
+from borgata.dossier import create_skeleton, dossier_dir
+from borgata.manifest import (
+    MANIFEST_RELPATH,
+    Manifest,
+    ManifestError,
+    load_manifest,
+    problems_of,
+)
+from borgata.models import Racket
+from borgata.plugins.registry import Registry
+
+ACTOR = "recruiter"
+
+_FRONT_HOSTS = {
+    "github.com": "github",
+    "dev.azure.com": "azure_devops",
+    "visualstudio.com": "azure_devops",
+}
+
+
+class EnlistError(Exception):
+    def __init__(self, problems: list[str]) -> None:
+        self.problems = problems
+        super().__init__("; ".join(problems))
+
+
+@dataclass
+class Draft:
+    """What `survey` found: suggested racket fields for Don to confirm or change."""
+
+    racket_path: Path
+    fields: dict[str, Any]
+    notes: list[str] = field(default_factory=list)  # e.g. "no git remote: pick a front"
+    from_manifest: bool = False
+
+
+def survey(path: Path) -> Draft:
+    """Inspect a repo and draft its racket fields. Raises EnlistError if it isn't a git repo."""
+    racket_path = path.expanduser().resolve()
+    if not racket_path.is_dir():
+        raise EnlistError([f"not a folder: {racket_path}"])
+    toplevel = _git(racket_path, "rev-parse", "--show-toplevel")
+    if toplevel is None:
+        raise EnlistError([f"not a git repository: {racket_path}"])
+    if Path(toplevel).resolve() != racket_path:
+        raise EnlistError([f"not the repository root; use {toplevel}"])
+
+    manifest_path = racket_path / MANIFEST_RELPATH
+    if manifest_path.is_file():
+        try:
+            m = load_manifest(manifest_path)
+        except ManifestError as exc:
+            raise EnlistError([f"{MANIFEST_RELPATH}: {p}" for p in exc.problems]) from exc
+        fields = m.model_dump(mode="json", exclude_none=True)
+        return Draft(racket_path, fields, from_manifest=True)
+
+    notes: list[str] = []
+    front = _front_from_remote(_git(racket_path, "remote", "get-url", "origin"))
+    if front is None:
+        notes.append("could not tell the git host from the origin remote: pick a front")
+    fields: dict[str, Any] = {
+        "id": _slug(racket_path.name),
+        "name": racket_path.name,
+        "trade": "generic",
+        "git": {"base_branch": _base_branch(racket_path)},
+    }
+    if front is not None:
+        fields["front"] = front
+    return Draft(racket_path, fields, notes)
+
+
+def enlist(
+    conn: sqlite3.Connection,
+    draft: Draft,
+    registry: Registry,
+    dossiers_root: Path,
+    *,
+    actor: str = "don",
+) -> Racket:
+    """Validate the (possibly edited) draft and register the racket unblessed."""
+    try:
+        m = Manifest.model_validate(draft.fields)
+    except ValidationError as exc:
+        raise EnlistError(problems_of(exc)) from exc
+    problems = _check_plugins(m, registry) + _check_confined(m, draft.racket_path)
+    if problems:
+        raise EnlistError(problems)
+
+    dossier = dossier_dir(dossiers_root, m.id)
+    with transaction(conn):
+        existing = rackets_repo.get(conn, m.id)
+        if existing is not None:
+            raise EnlistError([f"racket id {m.id!r} is taken ({existing.status})"])
+        for r in rackets_repo.list_all(conn):
+            if r.racket_path == draft.racket_path:
+                raise EnlistError([f"this folder is already racket {r.id!r}"])
+        rackets_repo.insert_from_manifest(conn, m, draft.racket_path, dossier)
+        ledger.write(
+            conn,
+            actor,
+            "racket_enlisted",
+            racket_id=m.id,
+            detail={
+                "path": str(draft.racket_path),
+                "trade": m.trade,
+                "front": m.front,
+                "from_manifest": draft.from_manifest,
+                "blessed_in_manifest_ignored": m.blessed,
+            },
+        )
+        create_skeleton(dossier, created_by=ACTOR)
+    racket = rackets_repo.get(conn, m.id)
+    assert racket is not None
+    return racket
+
+
+def check_rackets(conn: sqlite3.Connection) -> list[str]:
+    """Archive rackets whose folder or git repo is gone. Returns the archived ids."""
+    archived: list[str] = []
+    with transaction(conn):
+        for racket in rackets_repo.list_all(conn):
+            if racket.status == "archived" or (racket.racket_path / ".git").exists():
+                continue
+            rackets_repo.set_status(conn, racket.id, "archived")
+            ledger.write(
+                conn,
+                ACTOR,
+                "racket_archived",
+                racket_id=racket.id,
+                detail={"reason": "folder or git repo missing", "path": str(racket.racket_path)},
+            )
+            archived.append(racket.id)
+        ledger.write(conn, ACTOR, "recruit_check", detail={"archived": len(archived)})
+    return archived
+
+
+def _check_plugins(m: Manifest, registry: Registry) -> list[str]:
+    problems: list[str] = []
+    if not registry.has("trades", m.trade):
+        problems.append(f"trade: unknown plugin {m.trade!r} (known: {registry.names('trades')})")
+    if not registry.has("fronts", m.front):
+        problems.append(f"front: unknown plugin {m.front!r} (known: {registry.names('fronts')})")
+    return problems
+
+
+def _check_confined(m: Manifest, racket_path: Path) -> list[str]:
+    """Resolve symlinks: a racket's paths must stay inside its own folder (isolation)."""
+    return [
+        f"path escapes the racket folder: {rel!r}"
+        for rel in [m.paths.context, m.paths.rules, *m.old_jobs.sources]
+        if not (racket_path / rel).resolve().is_relative_to(racket_path)
+    ]
+
+
+def _git(cwd: Path, *args: str) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def _front_from_remote(url: str | None) -> str | None:
+    if not url:
+        return None
+    host = re.sub(r"^[a-z+]+://([^@/]+@)?|^[^@]+@", "", url).split("/")[0].split(":")[0]
+    for suffix, front in _FRONT_HOSTS.items():
+        if host == suffix or host.endswith("." + suffix):
+            return front
+    return None
+
+
+def _base_branch(repo: Path) -> str:
+    head = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if head:
+        return head.removeprefix("origin/")
+    return _git(repo, "branch", "--show-current") or "main"
+
+
+def _slug(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
+    return slug or "racket"
