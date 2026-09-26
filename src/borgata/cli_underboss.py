@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer
 
-from borgata import bank, launchd
+from borgata import bank, daemons, launchd
 from borgata import cli as _cli
 from borgata.cli import _db, _fail, app
 from borgata.db.tx import transaction
@@ -135,3 +135,52 @@ def launchd_install() -> None:
 def launchd_uninstall() -> None:
     for path in launchd.uninstall():
         typer.echo(f"removed {path.name}")
+
+
+@app.command("stop")
+def stop_cmd() -> None:
+    """Pause everything to free the laptop: no new work, running hits stopped (their jobs
+    resume on start), engine, Lookout and Books shut down. Ollama is left alone."""
+    settings = _cli._settings()
+    with _db(settings) as conn:
+        counts = control.stand_down(conn, settings)
+        left = control.wait_for_capos(conn)
+    stopped = daemons.stop(settings)
+    typer.echo(
+        f"stopped {counts['capo_hits']} Capo hits and {counts['agent_ticks']} agent "
+        f"ticks; daemons down: {', '.join(stopped) or 'none were running'} "
+        f"({daemons.mode()})"
+    )
+    if left:
+        typer.echo(f"{left} hits hadn't recorded yet; the engine closes them on start")
+    typer.echo("everything resumes with `borgata start`")
+
+
+@app.command("start")
+def start_cmd(
+    books: Annotated[bool, typer.Option(help="Also serve the Books.")] = True,
+) -> None:
+    """Resume after `borgata stop` (or start the family the first time)."""
+    settings = _cli._settings()
+    with _db(settings) as conn:
+        control.stand_up(conn)
+    names = [n for n in daemons.DAEMONS if books or n != "books"]
+    started = daemons.start(settings, names)
+    typer.echo(
+        f"started: {', '.join(started) or 'already running'} ({daemons.mode()}); "
+        "interrupted work resumes on the engine's first tick"
+    )
+
+
+@app.command("status")
+def status_cmd() -> None:
+    """Which daemons are running, and whether the family is stopped or lying low."""
+    settings = _cli._settings()
+    with _db(settings) as conn:
+        from borgata.db import family
+
+        stopped = family.get(conn, "stopped") == "1"
+        low = family.lying_low(conn)
+    for name, up in daemons.status(settings).items():
+        typer.echo(f"{name:10} {'running' if up else 'stopped'}")
+    typer.echo(f"family     {'stopped' if stopped else 'lying low' if low else 'working'}")

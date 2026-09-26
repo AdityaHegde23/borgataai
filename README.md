@@ -20,12 +20,17 @@ On the Books' home page paste a repo path to enlist a racket (or `uv run borgata
 <path>`), set its flags, drop business documents into its dossier, and bless it. Blessing
 creates the onboarding job: the Consigliere learns the racket and builds its wiki.
 
-Then start the family:
+Then start the family, and stop it whenever you need the laptop:
 
 ```bash
-uv run borgata underboss run        # the engine (or: borgata launchd install, see below)
-uv run borgata lookout run          # the watchdog
+uv run borgata start                # engine, Lookout and Books in the background
+uv run borgata status
+uv run borgata stop                 # pause everything; `start` resumes where it left off
 ```
+
+`stop` puts running jobs back in the queue (no attempt counted) and `start` lets each Capo
+continue its interrupted Claude Code session. Ollama is left alone (it unloads itself after
+10 minutes).
 
 ## Before real use
 

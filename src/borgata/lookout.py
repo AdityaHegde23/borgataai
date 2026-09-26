@@ -70,7 +70,8 @@ def run_once(
     conn: sqlite3.Connection | None = None
     try:
         conn = _open(db_path, cfg)
-        alarm = _check(_heartbeat(conn), now, cfg)
+        # `borgata stop` means Don stopped the family on purpose: a quiet engine is expected.
+        alarm = None if _stopped(conn) else _check(_heartbeat(conn), now, cfg)
     except sqlite3.Error as exc:
         log.error("lookout_db_unreadable", error=type(exc).__name__)
         alarm = Alarm(
@@ -129,6 +130,11 @@ def _open(db_path: Path, cfg: LookoutConfig) -> sqlite3.Connection:
 def _heartbeat(conn: sqlite3.Connection) -> str | None:
     row = conn.execute("SELECT value FROM family WHERE key = ?", (HEARTBEAT_KEY,)).fetchone()
     return row[0] if row else None
+
+
+def _stopped(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT value FROM family WHERE key = 'stopped'").fetchone()
+    return bool(row) and row[0] == "1"
 
 
 def _check(heartbeat: str | None, now: datetime, cfg: LookoutConfig) -> Alarm | None:

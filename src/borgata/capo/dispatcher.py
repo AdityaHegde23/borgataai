@@ -260,6 +260,32 @@ def allowed_paths_for(settings: Settings, hit_id: str) -> list[str]:
     return list(json.loads(path.read_text())) if path.is_file() else []
 
 
+def _interrupted_session(
+    settings: Settings, job: Job, crew: Crew, t: turf.Turf, this_hit: str
+) -> str:
+    """The session of this job's previous hit if a pause (not a failure) cut it short, on
+    the same crew and turf, so the Capo picks up where it was instead of starting cold."""
+    from borgata.db.connection import connect
+
+    conn = connect(settings.db_path)
+    try:
+        row = conn.execute(
+            "SELECT id, crew, session_id, turf_path, status, exit_reason FROM hits "
+            "WHERE job_id = ? AND role = 'capo' AND id != ? AND ended_at IS NOT NULL "
+            "ORDER BY ended_at DESC LIMIT 1",
+            (job.id, this_hit),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or row["status"] != "killed" or not row["session_id"]:
+        return ""
+    if row["exit_reason"] not in ("killed: lay_low", "killed: lost"):
+        return ""
+    if row["crew"] != crew.name or row["turf_path"] != str(t.path):
+        return ""
+    return str(row["session_id"])
+
+
 def hit_dir_for(settings: Settings, hit_id: str) -> Path:
     return settings.hits_dir / hit_id
 
@@ -293,7 +319,16 @@ def _prepare(
     allowed = allowed_paths_for(settings, hit_dir.name)
     extra = ("Only change files under: " + ", ".join(allowed)) if allowed else ""
     resume = (hit_dir / RESUME).read_text().strip() if (hit_dir / RESUME).is_file() else ""
-    if resume:  # the session already has the contract; send only the feedback
+    interrupted = "" if resume else _interrupted_session(settings, job, crew, t, hit_dir.name)
+    if interrupted:  # a pause (`borgata stop`, lay low, reboot) cut the last hit short
+        resume = interrupted
+        prompt = (
+            "You were interrupted: the machine was paused and this session has been resumed. "
+            "Check what you already changed and committed on this branch, continue the job "
+            "from there, commit, and give the structured result.\n\n"
+            + (brief.read_text() if brief.is_file() else (job.description or job.title))
+        )
+    elif resume:  # the session already has the contract; send only the feedback
         prompt = brief.read_text() if brief.is_file() else "Continue the job."
     else:
         prompt = contract.render(
@@ -394,6 +429,7 @@ def parse_stream(path: Path) -> dict[str, Any]:
     """The final `result` event of a stream-json run, plus the last rate-limit reading."""
     result: dict[str, Any] = {}
     rate: dict[str, Any] | None = None
+    session: str | None = None  # from the init event, so even a killed hit can be resumed
     if not path.is_file():
         return result
     for line in path.read_text().splitlines():
@@ -404,12 +440,16 @@ def parse_stream(path: Path) -> dict[str, Any]:
         if not isinstance(event, dict):
             continue
         event = cast(dict[str, Any], event)
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            session = event.get("session_id") or session
         if event.get("type") == "result":
             result = event
         elif event.get("type") == "rate_limit_event":
             rate = event.get("rate_limit_info")
     if rate is not None:
         result["_rate_limit_info"] = rate
+    if session and not result.get("session_id"):
+        result["session_id"] = session
     return result
 
 
