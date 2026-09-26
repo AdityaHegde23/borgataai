@@ -49,6 +49,8 @@ uv run borgata db migrate        # apply migrations
 uv run borgata enlist <path>     # add a racket (unblessed) and create its dossier
 uv run borgata recruit           # daily check: archive rackets whose repo is gone
 uv run borgata bless <racket>    # enable a racket
+uv run borgata job add <racket> "<title>"   # add a job (until the Books exist)
+uv run borgata send capo <job-id> --crew local|claude   # one Capo hit, now
 uv run borgata roll-call         # list rackets, jobs and hits
 uv run borgata lay-low [--now]   # global pause (--now kills running hits)
 ```

@@ -26,6 +26,20 @@ class FamilyLimits(BaseModel):
     consigliere_steps_per_tick: int = 25
 
 
+class LocalCrewSettings(BaseModel):
+    model: str = "qwen3.8:27b"
+    ollama_url: str = "http://localhost:11434"
+
+
+class ClaudeCrewSettings(BaseModel):
+    model: str = "opus"
+
+
+class CrewSettings(BaseModel):
+    local: LocalCrewSettings = LocalCrewSettings()
+    claude: ClaudeCrewSettings = ClaudeCrewSettings()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
@@ -37,7 +51,12 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     dossiers_root: Path = Path("data/dossiers")  # one folder per racket, plus underboss/
     migrations_dir: Path = Path("migrations")
+    # Capo worktrees. Must sit outside every git repo (including this one), or Claude Code
+    # would pick up a parent CLAUDE.md.
+    turf_root: Path = Path("~/.borgata/turf")
+    claude_bin: str = "claude"
     limits: FamilyLimits = FamilyLimits()
+    crews: CrewSettings = CrewSettings()
 
     @classmethod
     def settings_customise_sources(
@@ -57,6 +76,7 @@ class Settings(BaseSettings):
         self.data_dir = self._under_home(self.data_dir)
         self.migrations_dir = self._under_home(self.migrations_dir)
         self.dossiers_root = self._under_home(self.dossiers_root)
+        self.turf_root = self._under_home(self.turf_root)
         return self
 
     def _under_home(self, path: Path) -> Path:
@@ -66,6 +86,11 @@ class Settings(BaseSettings):
     @property
     def db_path(self) -> Path:
         return self.data_dir / "borgata.db"
+
+    @property
+    def hits_dir(self) -> Path:
+        """Per-hit files: contract, MCP config, dossier snapshot, output."""
+        return self.data_dir / "hits"
 
 
 def load_settings(home: Path | None = None) -> Settings:

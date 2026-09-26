@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from borgata.models import CrewName, Job, Racket
 
@@ -57,9 +58,17 @@ class Crew(Protocol):
     """A model backend for Capo hits. Builds its environment explicitly from an allowlist."""
 
     name: CrewName
+    model: str
 
-    def build_env(self) -> dict[str, str]: ...
+    def build_env(self, source: Mapping[str, str] | None = None) -> dict[str, str]:
+        """The hit's whole environment, built from `source` (default os.environ) by allowlist."""
+        ...
+
     def claude_args(self, budget_usd: float | None) -> list[str]: ...
+
+    def cost_usd(self, result: Mapping[str, Any]) -> float:
+        """What the hit really cost, from Claude Code's JSON result."""
+        ...
 
 
 @runtime_checkable

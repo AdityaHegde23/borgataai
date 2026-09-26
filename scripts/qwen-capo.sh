@@ -77,6 +77,7 @@ env -i \
   TERM="${TERM:-dumb}" \
   LANG="${LANG:-en_US.UTF-8}" \
   TMPDIR="${TMPDIR:-/tmp}" \
+  ${UV_SYSTEM_CERTS:+UV_SYSTEM_CERTS="$UV_SYSTEM_CERTS"} \
   ANTHROPIC_BASE_URL="$ollama_url" \
   ANTHROPIC_AUTH_TOKEN=ollama \
   ANTHROPIC_API_KEY="" \

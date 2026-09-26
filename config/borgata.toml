@@ -6,9 +6,18 @@ data_dir = "data"                  # borgata.db, checkpoints.db, logs/
 dossiers_root = "data/dossiers"    # per-racket raw/ + wiki/ and underboss/; may hold business
                                    # docs, so keep it local (or in a private repo of its own)
 migrations_dir = "migrations"
+turf_root = "~/.borgata/turf"      # Capo worktrees; must be outside every git repo
+claude_bin = "claude"
 
 [limits]                           # family defaults; a racket's manifest `limits` override these
 capo_wall_clock_min = 45
 capo_retries_local = 2
 claude_budget_usd_per_job = 5.0
 consigliere_steps_per_tick = 25
+
+[crews.local]                      # Capo hits on Qwen through Ollama's Anthropic endpoint
+model = "qwen3.8:27b"
+ollama_url = "http://localhost:11434"
+
+[crews.claude]                     # Capo hits on Claude with Claude Code's own auth
+model = "opus"
