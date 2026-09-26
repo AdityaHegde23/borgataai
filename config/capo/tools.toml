@@ -1,0 +1,18 @@
+# Default Capo tool permissions (docs/PROJECT.md §8.3). A racket's `capo_tools` adds to
+# these; its `deny` adds denials. Nothing here can be widened by a racket: deny always wins.
+
+allow = [
+  "Read", "Edit", "Write", "Glob", "Grep", "Task",
+  "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)",
+  "Bash(git add*)", "Bash(git commit*)", "Bash(git mv*)", "Bash(git rm*)",
+  "Bash(ls*)", "Bash(pwd)", "Bash(cat*)", "Bash(head*)", "Bash(tail*)", "Bash(wc*)",
+  "Bash(pytest*)", "Bash(python -m pytest*)", "Bash(python3 -m pytest*)", "Bash(uv run*)", "Bash(npm test*)", "Bash(npm run*)",
+]
+
+deny = [
+  "Bash(git push*)", "Bash(git checkout*)", "Bash(git switch*)", "Bash(git reset --hard*)",
+  "Bash(git branch -D*)", "Bash(git worktree*)", "Bash(git remote*)", "Bash(git config*)",
+  "Bash(curl*)", "Bash(wget*)", "Bash(ssh*)", "Bash(scp*)",
+  "Bash(rm -rf*)", "Bash(sudo*)",
+  "WebFetch", "WebSearch",
+]

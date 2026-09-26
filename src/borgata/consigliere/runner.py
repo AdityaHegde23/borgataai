@@ -1,0 +1,182 @@
+"""One Consigliere tick in its own process: `python -m borgata.consigliere.runner <hit-id>`.
+
+The Underboss engine spawns it (it never imports this module: the engine stays free of LLM
+libraries). The tick either starts fresh or resumes the racket's interrupted thread:
+
+- waiting on a Capo hit: if the hit is done, run vetting and resume with the result;
+  otherwise there is nothing to do yet.
+- waiting on a sit-down: resume with Don's answer once he has given one.
+
+Checkpoints live in `data/checkpoints.db`, separate from the Books' SQLite (§7.3).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sqlite3
+import sys
+from dataclasses import dataclass
+from typing import Any
+
+import structlog
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
+
+from borgata import log
+from borgata.config import Settings, load_settings
+from borgata.consigliere.agent import bind, make_model
+from borgata.consigliere.context import Budget, TickContext
+from borgata.consigliere.review import hit_finished, review_hit
+from borgata.consigliere.shell import build_graph
+from borgata.consigliere.tools.base import pending
+from borgata.db import family, ledger
+from borgata.db import hits as hits_repo
+from borgata.db import rackets as rackets_repo
+from borgata.db import sitdowns as sitdowns_repo
+from borgata.db.connection import connect
+from borgata.db.tx import transaction
+from borgata.plugins.registry import Registry, get_registry
+
+logger = structlog.get_logger(__name__)
+RUNNER_PID = "runner.pid"
+TICK_SECONDS = 15 * 60
+TICK_TOKENS = 400_000
+
+
+@dataclass(frozen=True)
+class TickOutcome:
+    status: str  # finished | waiting | idle
+    detail: str
+
+
+def run_tick(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    registry: Registry,
+    hit_id: str,
+    *,
+    model: Any = None,
+    fallback: bool = False,
+) -> TickOutcome:
+    hit = hits_repo.get(conn, hit_id)
+    if hit is None or hit.role != "consigliere" or not hit.racket_id:
+        raise ValueError(f"no consigliere tick {hit_id!r}")
+    racket = rackets_repo.get(conn, hit.racket_id)
+    assert racket is not None
+    limits = racket.settings.get("limits", {})
+    steps = int(
+        limits.get("consigliere_steps_per_tick") or settings.limits.consigliere_steps_per_tick
+    )
+    ctx = TickContext(
+        conn,
+        settings,
+        registry,
+        racket,
+        hit_id,
+        Budget(steps, TICK_TOKENS, TICK_SECONDS),
+        fallback=fallback,
+    )
+    if model is None and not fallback:
+        model = bind(make_model(ctx))
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    saver = SqliteSaver(
+        sqlite3.connect(settings.data_dir / "checkpoints.db", check_same_thread=False)
+    )
+    graph = build_graph(ctx, model, saver)
+    config: dict[str, Any] = {
+        "configurable": {"thread_id": racket.id},
+        "recursion_limit": steps * 3 + 20,
+    }
+    try:
+        outcome = _drive(ctx, graph, config)
+    finally:
+        with transaction(conn):
+            family.put(conn, f"consigliere_last_tick:{racket.id}", _now())
+    _finish(ctx, outcome)
+    return outcome
+
+
+def _drive(ctx: TickContext, graph: Any, config: dict[str, Any]) -> TickOutcome:
+    state = graph.get_state(config)
+    if state.next:
+        p = pending(ctx)
+        if p and p.get("kind") == "capo":
+            if not hit_finished(ctx, p["hit"]):
+                return TickOutcome("waiting", f"Capo hit {p['hit']} still running")
+            out = graph.invoke(Command(resume=review_hit(ctx, p["hit"])), config)
+        elif p and p.get("kind") == "sitdown":
+            sd = sitdowns_repo.get(ctx.conn, p["sitdown"])
+            if sd is None or sd.status != "answered":
+                return TickOutcome("waiting", f"sit-down {p['sitdown']} not answered yet")
+            out = graph.invoke(Command(resume=sd.answer or ""), config)
+        else:  # interrupted without a record (shouldn't happen): start a fresh tick
+            out = graph.invoke({}, config)
+    else:
+        out = graph.invoke({}, config)
+    interrupts = out.get("__interrupt__") if isinstance(out, dict) else None
+    if interrupts:
+        value = interrupts[0].value
+        return TickOutcome(
+            "waiting", f"paused on {value.get('kind')} {value.get('hit') or value.get('sitdown')}"
+        )
+    return TickOutcome("finished", str(out.get("end_summary", ""))[:300])
+
+
+def _finish(ctx: TickContext, outcome: TickOutcome) -> None:
+    with transaction(ctx.conn):
+        hits_repo.finish(
+            ctx.conn,
+            ctx.hit_id,
+            status="succeeded",
+            exit_reason=f"{outcome.status}: {outcome.detail}"[:300],
+            input_tokens=ctx.budget.used_tokens,
+            result={
+                "steps": ctx.budget.used_steps,
+                "fallback": ctx.fallback,
+                "outcome": outcome.status,
+            },
+        )
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "consigliere_tick",
+            racket_id=ctx.racket.id,
+            detail={"hit": ctx.hit_id, "outcome": outcome.status, "steps": ctx.budget.used_steps},
+        )
+
+
+def _now() -> str:
+    from borgata.clock import now_iso
+
+    return now_iso()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="borgata-consigliere-runner")
+    parser.add_argument("hit_id")
+    parser.add_argument("--settings-json", default=None)
+    args = parser.parse_args(argv)
+    log.configure()
+    settings = (
+        Settings.model_validate_json(args.settings_json) if args.settings_json else load_settings()
+    )
+    hit_dir = settings.hits_dir / args.hit_id
+    hit_dir.mkdir(parents=True, exist_ok=True)
+    (hit_dir / RUNNER_PID).write_text(str(os.getpid()))
+    conn = connect(settings.db_path)
+    try:
+        outcome = run_tick(conn, settings, get_registry(), args.hit_id)
+        logger.info("consigliere_tick", hit=args.hit_id, outcome=outcome.status)
+    except Exception:
+        logger.exception("consigliere_tick_failed", hit=args.hit_id)
+        with transaction(conn):
+            hits_repo.finish(conn, args.hit_id, status="failed", exit_reason="tick crashed")
+        return 1
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

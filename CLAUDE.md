@@ -6,7 +6,7 @@ Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. an ADF + 
 
 ## Current phase
 
-Phase 0 — Foundation (see `docs/PROJECT.md` §17). Don't build ahead of the current phase.
+All phases (0–8, `docs/PROJECT.md` §17) are built and in review as stacked PRs. New work: file an issue first, keep to the spec, record decisions in `docs/DECISIONS.md`.
 
 ## Hard rules
 
@@ -49,8 +49,25 @@ uv run borgata db migrate        # apply migrations
 uv run borgata enlist <path>     # add a racket (unblessed) and create its dossier
 uv run borgata recruit           # daily check: archive rackets whose repo is gone
 uv run borgata bless <racket>    # enable a racket
+uv run borgata job add <racket> "<title>"   # add a job (until the Books exist)
+uv run borgata send capo <job-id> --crew local|claude   # one Capo hit, now
 uv run borgata roll-call         # list rackets, jobs and hits
-uv run borgata lay-low [--now]   # global pause (--now kills running hits)
+uv run borgata start [--no-books]    # start (or resume) engine, Lookout, Books
+uv run borgata stop                  # pause everything; work resumes on start (Ollama untouched)
+uv run borgata status
+uv run borgata underboss run [--once]   # the engine loop
+uv run borgata underboss tick [--fallback]   # one Underboss agent tick by hand
+uv run borgata wire test [--channel NAME]   # really sends a test message
+uv run borgata lookout run [--once]       # the watchdog
+uv run borgata old-jobs index|search <racket>   # similar past work (§12)
+uv run borgata associates list
+uv run borgata bench run <cases.yaml> [--configs a,b]   # replay benchmark report
+uv run borgata consigliere tick <racket> [--fallback]   # one tick by hand
+uv run borgata books serve [--port 8765]   # the Books on 127.0.0.1
+uv run borgata lay-low [--now|--off]   # global pause (--now kills running hits)
+uv run borgata pause|resume <racket>
+uv run borgata bank status|open|close
+uv run borgata launchd render|install|uninstall
 ```
 
 ## Testing

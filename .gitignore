@@ -1,5 +1,6 @@
 # Claude Code
 .claude/settings.local.json
+.claude/worktrees/
 
 # Local env (never commit)
 .envrc
@@ -14,3 +15,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+
+# Rendered per machine by `borgata launchd render`
+launchd/*.plist

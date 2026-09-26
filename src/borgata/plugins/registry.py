@@ -22,14 +22,28 @@ log = structlog.get_logger(__name__)
 BUILTINS: dict[PluginKind, dict[str, str]] = {
     "trades": {
         "generic": "borgata.trades.generic:GenericTrade",
+        "python": "borgata.trades.python:PythonTrade",
+        "web": "borgata.trades.web:WebTrade",
     },
-    "crews": {},
+    "crews": {
+        "local": "borgata.crews.local_ollama:LocalOllamaCrew",
+        "claude": "borgata.crews.claude:ClaudeCrew",
+    },
     "fronts": {
         "github": "borgata.fronts.github:GitHubFront",
         "azure_devops": "borgata.fronts.azure_devops:AzureDevOpsFront",
     },
-    "wire_channels": {},
-    "vetting_steps": {},
+    "wire_channels": {
+        "imessage": "borgata.wire.imessage:IMessageChannel",
+        "facetime": "borgata.wire.facetime:FaceTimeChannel",
+        "ntfy": "borgata.wire.ntfy:NtfyChannel",
+    },
+    "vetting_steps": {
+        "omerta": "borgata.vetting.omerta:OmertaStep",
+        "scope": "borgata.vetting.scope:ScopeStep",
+        "commit_hygiene": "borgata.vetting.hygiene:CommitHygieneStep",
+        "cmd": "borgata.vetting.cmd:CmdStep",
+    },
 }
 
 
@@ -48,13 +62,16 @@ class Registry:
     def has(self, kind: PluginKind, name: str) -> bool:
         return name in self.builtins.get(kind, {}) or name in self.external.get(kind, {})
 
-    def get(self, kind: PluginKind, name: str) -> object:
-        """Instantiate plugin `name` of `kind` and check it satisfies the kind's protocol."""
+    def get(self, kind: PluginKind, name: str, *args: object) -> object:
+        """Instantiate plugin `name` of `kind` and check it satisfies the kind's protocol.
+
+        `args` go to the plugin's constructor (e.g. a crew's settings).
+        """
         if not self.has(kind, name):
             known = ", ".join(self.names(kind)) or "none"
             raise PluginError(f"unknown {kind} plugin {name!r} (known: {known})")
         try:
-            plugin = self._factory(kind, name)()
+            plugin = self._factory(kind, name)(*args)
         except Exception as exc:
             raise PluginError(f"{kind} plugin {name!r} failed to load: {exc}") from exc
         protocol = PROTOCOLS[kind]
@@ -62,7 +79,7 @@ class Registry:
             raise PluginError(f"{kind} plugin {name!r} does not implement {protocol.__name__}")
         return plugin
 
-    def _factory(self, kind: PluginKind, name: str) -> Callable[[], object]:
+    def _factory(self, kind: PluginKind, name: str) -> Callable[..., object]:
         if name in self.builtins.get(kind, {}):
             module_name, _, attr = self.builtins[kind][name].partition(":")
             return getattr(importlib.import_module(module_name), attr)

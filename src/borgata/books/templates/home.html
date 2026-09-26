@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Board{% endblock %}
+{% block content %}
+<div class="home-top">
+  <section class="panel word">
+    <h2>Morning Word</h2>
+    {% if family.morning_word %}
+      <div class="prose">{{ family.morning_word.text }}</div>
+      <p class="muted small">{{ family.morning_word.at | ts }} UTC</p>
+    {% else %}
+      <p class="muted">No Morning Word yet. The Underboss writes one each morning.</p>
+    {% endif %}
+  </section>
+  {% include "_family.html" %}
+</div>
+
+{% if family_sitdowns %}
+<section class="panel">
+  <h2>Questions from the Underboss</h2>
+  {% for sd in family_sitdowns %}
+  <form class="sitdown" method="post" action="/family/sitdowns/{{ sd.id }}">
+    <p><strong>{{ sd.question }}</strong> <span class="muted small">{{ sd.urgency }}</span></p>
+    {% if sd.options %}<p class="muted small">Options: {{ sd.options | join(" · ") }}</p>{% endif %}
+    <input name="answer" required placeholder="Your answer">
+    <button type="submit">Answer</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% include "_add_racket.html" %}
+
+{% include "_board.html" %}
+{% endblock %}

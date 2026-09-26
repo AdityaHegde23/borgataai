@@ -5,7 +5,8 @@ from typer.testing import CliRunner
 
 from borgata import cli
 from borgata.config import Settings
-from tests.conftest import MakeRepo
+from borgata.db.migrate import discover
+from tests.conftest import MIGRATIONS, MakeRepo
 
 runner = CliRunner()
 
@@ -27,7 +28,8 @@ def test_commands_require_a_migrated_db() -> None:
 
 def test_phase0_flow(make_repo: MakeRepo) -> None:
     repo = make_repo("alpha")
-    assert _run("db", "migrate") == (0, "applied migrations: 001\n")
+    versions = ", ".join(f"{m.version:03d}" for m in discover(MIGRATIONS))
+    assert _run("db", "migrate") == (0, f"applied migrations: {versions}\n")
     assert _run("db", "migrate") == (0, "database is up to date\n")
     assert "add one with `borgata enlist <path>`" in _run("roll-call")[1]
 
@@ -98,3 +100,19 @@ def test_recruit_archives_vanished(make_repo: MakeRepo) -> None:
     _run("enlist", str(repo), "--yes")
     shutil.rmtree(repo)
     assert _run("recruit") == (0, "archived zeta (folder or git repo missing)\n1 archived\n")
+
+
+def test_bless_creates_the_onboarding_job_once(make_repo: MakeRepo, settings: Settings) -> None:
+    from borgata.db.connection import connect
+
+    _run("db", "migrate")
+    _run("enlist", str(make_repo("omega")), "--yes")
+    _run("bless", "omega")
+    _run("bless", "omega")
+    rows = (
+        connect(settings.db_path)
+        .execute("SELECT title, status, source FROM jobs WHERE racket_id = 'omega'")
+        .fetchall()
+    )
+    assert len(rows) == 1 and rows[0]["title"].startswith("Onboarding")
+    assert (rows[0]["status"], rows[0]["source"]) == ("ready", "consigliere")

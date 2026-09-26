@@ -1,6 +1,6 @@
 # Borgata — Local Multi-Agent Orchestration System
 
-> **Status:** Design draft, build starting at Phase 0.
+> **Status:** Phases 0–8 built (2026-09-25) and waiting for Don's review as stacked PRs #30 → #36 → #41 → #42 → #43 → #44 → #45 → #46 → Phase 8. Decisions taken without Don: `docs/DECISIONS.md`.
 > **Owner:** Don.
 > **This file is the source of truth** for architecture and decisions. `CLAUDE.md` holds the short working rules and points here. When a decision changes, update this file in the same change.
 >
@@ -122,7 +122,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 - Optional tools per racket, off by default: DB access, web search, anything else.
 - Registered once in `config/associates.toml` (id → MCP server config, egress flag, notes).
 - Enabled per racket by the `associates` list in its manifest / flags on the Books.
-- **Enforced, not advisory:** the Capo dispatcher generates `.borgata/generated/mcp.json` per turf and runs Claude Code with `--mcp-config <file> --strict-mcp-config`. A racket without an associate physically can't reach it.
+- **Enforced, not advisory:** the Capo dispatcher generates `mcp.json` in the hit folder (outside the turf, 0600, deleted after the hit; secrets from Keychain) and runs Claude Code with `--mcp-config <file> --strict-mcp-config`. A racket without an associate physically can't reach it (D-019).
 
 ---
 
@@ -167,7 +167,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 | Lookout | launchd daemon, separate | Checks Underboss heartbeat; P1 if stale |
 | Recruiter | Library (enlist) + launchd daily check | `borgata enlist <path>`, `borgata recruit` |
 | Consigliere runtime | Invoked by the Underboss per tick | Short-lived; state in checkpoints |
-| Capo dispatcher | Invoked by the Underboss | Subprocess per hit with wall-clock timeout |
+| Capo dispatcher | Invoked by the Underboss | One runner process per hit (`python -m borgata.capo.runner`), which runs `claude -p` with a wall-clock timeout; the engine can restart without killing hits (DECISIONS D-006) |
 | The Books | FastAPI, launchd daemon | Kanban; reads/writes the same SQLite; SSE live updates |
 | The Wire | Library used by Underboss/Lookout | Notifier; channels are plugins |
 
@@ -199,8 +199,10 @@ class Trade(Protocol):
 
 class Crew(Protocol):
     name: CrewName                                    # "local" | "claude"
-    def build_env(self) -> dict[str, str]: ...        # explicit, never inherited
+    model: str
+    def build_env(self, source: Mapping[str, str] | None = None) -> dict[str, str]: ...  # allowlist only
     def claude_args(self, budget_usd: float | None) -> list[str]: ...
+    def cost_usd(self, result: Mapping[str, Any]) -> float: ...  # real cost; local = 0
 
 class Front(Protocol):
     name: str
@@ -265,6 +267,8 @@ claude -p ... --model borgata-capo
 ```
 
 **Verify** against the current Ollama docs that the installed version supports this. Fallback: `claude-code-router` in front of Ollama.
+
+The local crew also sets two fixed Claude Code switches that keep the prompt prefix stable for Ollama's cache (D-018).
 
 The `claude` crew runs with normal auth and `--model opus` or opus. Local-crew variables must never leak into a Claude-crew hit: every crew builds its environment explicitly from an allowlist.
 
@@ -529,7 +533,7 @@ Other raw sources are referenced, not copied: the racket repo (and its optional 
 
 **Pages.** Small (about 1,500 tokens at most; split when bigger), with YAML frontmatter (`kind`, `summary`, `sources`, `updated`) and `[[page]]` links. Every claim cites its source (raw file, commit, hit id, sit-down id), so lint can find stale pages.
 
-**Graph and search (derived, rebuildable).** On every write, code parses the pages into SQLite: page metadata, a link table (links and backlinks) and an FTS5 full-text index. The markdown is the source of truth; the index can be rebuilt from it at any time. Phase 7 adds embeddings (`sqlite-vec`) for hybrid search.
+**Graph and search (derived, rebuildable).** On every write, code parses the pages into SQLite: page metadata, a link table (links and backlinks) and an FTS5 full-text index. The markdown is the source of truth; the index can be rebuilt from it at any time. Phase 7 adds local embeddings (`nomic-embed-text`, float32 vectors with brute-force cosine) for hybrid search (D-022).
 
 **Operations** (ingest, query, lint):
 - **Ingest:** at onboarding (§8.7), when Don adds a raw file (whisper `raw_added`), and in `wrap_up` after every job (hit result, `learnings`, PR feedback). The Consigliere reads the source, updates the few pages it affects, adds links, updates `index.md` and appends to `log.md`. Large or binary raw files (PDF, docx, …) are converted to text by code and ingested in chunks.
@@ -591,7 +595,7 @@ muster        deterministic: racket row, open jobs, recent hits, dossier index.m
 wrap_up       ingest the tick's results into the wiki (§7.4), ensure a kick-up exists, ledger, checkpoint
 ```
 
-Resume with `graph.invoke(Command(resume=value), config={"configurable": {"thread_id": racket_id}})`.
+Resume with `graph.invoke(Command(resume=value), config={"configurable": {"thread_id": racket_id}})`. Each tick is its own process, started by the engine (D-013); the tools node runs one tool call per step and interrupting tools record what they started, so resumes never repeat work (D-012).
 
 #### 8.2.1 Toolset
 
@@ -605,13 +609,14 @@ All tools are constructed per tick with the racket bound in. None of them takes 
 | `read_raw(file, range?)` | Read one of Don's raw sources (converted to text) | Only this racket's `raw/`; read-only |
 | `read_facts(key?)` | Structured facts | Only this racket's namespace |
 | `read_repo(path, range?)` / `grep_repo(pattern)` | Read-only look at the racket repo | Path resolved and confined to `racket_path`; size caps |
-| `search_old_jobs(query)` | Closest past changes (§12) | This racket's index only |
+| `search_old_jobs(query)` | Closest past changes (§12) | This racket's index only (Phase 7) |
+| `read_fact(key)` | A structured fact | This racket's namespace |
 | `create_job(title, description, parent_id?, priority?)` | Add or split jobs (`source = consigliere`) | Max N new jobs per tick |
 | `set_job_priority(job_id, priority)` | Reorder within the racket | Can't touch Don's `critical` flag |
-| `send_capo(job_id, contract, crew_request)` | Checkout job, write the contract, enqueue a Capo hit, **interrupt** | Atomic checkout; crew = max(request, floor) (§10); bank and attempt caps; contract passes Omertà scan |
+| `send_capo(job_id, contract, crew, allowed_paths)` | Checkout job, write the contract, enqueue a Capo hit, **interrupt** | Atomic checkout; crew = max(request, floor) (§10); bank and attempt caps; contract passes Omertà scan |
 | *(on resume)* | Returns hit result, diff summary, and the **vetting report**, which the shell always runs deterministically before the agent sees the result | Agent can't skip vetting |
-| `open_pr(job_id, title, body)` | Push the job branch and open the PR via the front | Vetting passed on the current branch HEAD; no open sit-down triggers; branch prefix enforced |
-| `retry(job_id, feedback)` | Re-send the Capo with `--resume` and the failure output | Counts as an attempt; crew rules (§10) |
+| `open_pr(job_id, title, body)` | Push the job branch and open the PR via the front | Latest vetting passed on the branch's current HEAD; trade sit-down triggers need an answered sit-down for the job; branch prefix enforced; text passes Omertà |
+| `retry(job_id, feedback, crew)` | Re-send the Capo with the failure output (Phase 5 adds `--resume`) | Counts as an attempt (cap 4); crew rules (§10) |
 | `mark_blocked(job_id, reason)` | Give up on a job | Kicks up `blocked` |
 | `call_sitdown(job_id?, question, options, urgency)` | Create a sit-down, **interrupt** | Question and context stay on the racket page |
 | `update_page(page, content, sources)` / `set_fact(key, value)` | Write or split a wiki page (index, links and log updated by code), or a structured fact | Omertà scan; page size cap; links stay in the namespace; `raw/` can't be written |
@@ -636,28 +641,32 @@ If the model is unreachable, or returns invalid tool calls twice in a row, the s
 
 ### 8.3 Capo hit
 
-1. Create turf: `git worktree add <turf_root>/<racket>/<job> -b <branch_prefix><job-id> <base_branch>`.
-2. Write the contract to `<turf>/.borgata/contract.md`.
-3. Generate `<turf>/.borgata/generated/mcp.json` from the racket's associates.
-4. Ask the chosen crew plugin for its explicit environment and args (§6.4).
-5. Launch:
+1. Create turf: `git worktree add <turf_root>/<racket>/<job> -b <branch_prefix><job-id> <base_branch>`. `turf_root` (default `~/.borgata/turf`) must be outside every git repo, or Claude Code would load a parent `CLAUDE.md`; the dispatcher refuses otherwise. A retry reuses the turf.
+2. Create the **hit folder** `data/hits/<hit-id>/`, outside the turf so nothing in it can end up in the racket's commits: `contract.md`, `mcp.json` (generated from the racket's associates), a **read-only snapshot of the dossier** (the real dossier can't be changed whatever the Capo's tools allow; removed after the hit), `output.json`, `stderr.log`.
+3. Ask the chosen crew plugin for its explicit environment and args (§6.4).
+4. Launch (from the hit's runner process), with the contract on stdin (variadic flags such as `--add-dir` would swallow a positional prompt):
 
 ```bash
-claude -p "$(cat .borgata/contract.md)" \
+claude -p < "$HIT/contract.md" \
   --model "$MODEL" \
-  --output-format json \
+  --output-format stream-json --verbose \   # progress for stall detection; the last event is the result
   --permission-mode acceptEdits \
+  --setting-sources project \         # the racket's own settings; not Don's user-level rules
   --allowedTools "Read Edit Write Glob Grep Bash(git *) Bash(pytest *) ..." \
   --disallowedTools "Bash(git push *) Bash(curl *) Bash(rm -rf *)" \
-  --mcp-config .borgata/generated/mcp.json --strict-mcp-config \
-  --add-dir "$DOSSIER"                # read-only: Edit/Write under it are denied
+  --mcp-config "$HIT/mcp.json" --strict-mcp-config \
+  --add-dir "$HIT/dossier" \          # read-only snapshot
   --append-system-prompt "$(cat <borgata>/config/capo/system.md)" \
+  --json-schema '{status, summary, learnings}' \
   --max-budget-usd "$BUDGET"          # Claude crew only
 ```
 
-6. The Underboss enforces the wall-clock timeout and stall detection on the subprocess (§9).
-7. On exit: store `session_id`, tokens, cost and structured result (including `learnings`) in `hits`; whisper `hit_finished`.
+5. The Underboss enforces the wall-clock timeout and stall detection on the subprocess (§9).
+6. On exit: store `session_id`, tokens, cost and structured result (including `learnings`) in `hits`; whisper `hit_finished`.
+7. The job moves to `vetting` if the hit succeeded, else `failed`; both count as an attempt.
 8. Turf is kept until the job reaches `done` or `cancelled`, then removed.
+
+Before launching, code checks that the racket is blessed and active, the family isn't lying low, and the job is open, and clamps the requested crew to the floor (§10). Don's manual `borgata send capo` may start a `backlog` job; the engine only takes `ready` ones.
 
 **Never** use `--dangerously-skip-permissions`. Per-racket additions come from `capo_tools` in the manifest and are merged with the defaults in `config/capo/tools.toml`. Verify flags against `claude --help` for the installed version.
 
@@ -690,6 +699,7 @@ The Underboss engine evaluates these rules every tick. The Underboss agent only 
 | Bank empty (Claude daily budget) with P1 jobs pending | immediate |
 | P1 racket deadline at risk (open jobs, deadline < 48 h) | once/day |
 
+- **Wording:** a fired P1 waits at most `p1_word_s` (30 s) for the agent's words, then the template goes out (D-016).
 - **Channels:** Wire plugins. Default iMessage via `osascript`; optional FaceTime Audio ring for the "wake me" subset (Lookout, DB, Omertà).
 - **Dedupe:** same `dedupe_key` suppressed for 6 h (configurable).
 - **Fallback:** if the primary channel fails, retry, then use the next channel (e.g. `ntfy`). The Lookout uses its own minimal sender so it doesn't depend on the Underboss.
@@ -729,7 +739,7 @@ The engine wakes the agent: each morning (Morning Word), when a kick-up is `bloc
 | `wake_consigliere(racket_id)` | Run that Consigliere's tick early | Concurrency limits still apply |
 | `pause_racket` / `resume_racket(racket_id, reason)` | Stop or restart new work for one racket | Can't bless/unbless; Don can override |
 | `boost_racket(racket_id, hours)` | Temporary queue boost | Can't change Don's priority flags |
-| `raise_family_sitdown(question, options, urgency)` | Ask Don something at family level (home page) | Can't include racket internals it never saw |
+| `raise_family_sitdown(question, options, urgency)` | Ask Don something at family level (table `family_sitdowns`, home page) | Can't include racket internals it never saw |
 | `write_morning_word(text)` / `word_p1(wire_id, text)` | Publish the briefing / fill a fired P1's text | Can't create, suppress or delay a P1 |
 | `end_tick(summary)` | Finish | — |
 
@@ -743,18 +753,23 @@ All values configurable in `config/borgata.toml`.
 
 | Rule | Default | Action |
 |---|---|---|
-| Engine tick | 60 s | Consume whispers, dispatch, check timers |
+| Engine tick | 10 s | Heartbeat, reconcile lost hits, consume whispers, stall checks, Bank, dispatch |
 | Underboss agent scheduled tick | every 4 h, plus events (§8.9) | Wake the agent |
-| Max concurrent Capo hits, local crew | 2 | Queue the rest (model contention) |
+| Max concurrent Capo hits, local crew | 1 | Queue the rest (one GPU; D-002) |
+| Local agent lane (Consigliere/Underboss ticks on the local crew) | 1 | Runs alongside the local Capo in Ollama's second slot (D-002) |
 | Max concurrent Capo hits, Claude crew | 3 | Queue the rest |
 | Max concurrent Consigliere ticks | 2 | Queue the rest |
 | Capo wall-clock limit | 45 min | Kill, mark `timeout`, count as failed attempt |
-| Stall detection | no output or file change for 10 min | Kill, mark `timeout` |
+| Stall detection | no stream-json output and no turf file change for 10 min | Kill, mark `timeout` |
+| Reconcile (every tick) | `running` hit whose runner process is gone (crash, reboot) | Mark `killed` (lost), job back to `ready`, no attempt counted |
+| Upgrade | P2–P4 local hit queued > 20 min while the local lane is busy | Move to Claude if the Bank is open, weekly use < 70% and escalation allowed (D-003) |
+| Direct dispatch (until Phase 3) | `direct_dispatch = true` | Engine sends ready/backlog jobs itself at the floor crew (D-007) |
 | Consigliere scheduled tick | every 2 h per blessed racket | Also woken by whispers |
 | Starvation guard | ready jobs not dispatched for 6 h | Boost racket in the queue |
 | Stale racket | no progress for 24 h with open jobs | Kick up `risk` |
-| The Bank (Claude daily budget) | configurable (USD) | When empty: local only, kick up, P1 if P1 jobs pending |
+| The Bank (Claude weekly allowance) | Claude Code's own `rate_limit_event` (seven-day utilization, reset time) | Closed at ≥ 95% or on a limit rejection; reopens at the reset. While closed: no upgrades, optional Claude work runs locally, Claude-floor work waits; P1 if P1 work is waiting (D-004) |
 | Lay low (global pause) | `borgata lay-low` or Books toggle | Stop dispatch; running hits finish, or are killed with `--now` |
+| Stop / start (free the laptop) | `borgata stop` / `borgata start` | Stop pauses everything and shuts the daemons down (Lookout quiet); start resumes, interrupted Capos continue their sessions (D-023) |
 | Racket pause | Books toggle or Underboss decision | No new work for that racket |
 
 **Queue ordering:** racket priority (P1 first) → job priority → deadline → age. The starvation guard lets a P4 racket progress eventually.
@@ -768,13 +783,14 @@ Code computes the **crew floor** for every hit. The Consigliere may request a st
 | Situation | Crew floor |
 |---|---|
 | Default | Local |
+| Racket priority P1 | Claude (Opus) — `config/underboss/priorities.md` (D-003) |
 | Racket `crew = claude` | Claude  |
 | Job `critical = 1` | Claude  |
 | Trade `crew_floor` returns claude (e.g. architecture or shared-schema paths) | Claude  |
 | Trade `sitdown_triggers` match the diff | Sit-down required before PR |
-| Local crew failed vetting `capo_retries_local` times | Claude if `allow_escalation`, else `blocked` |
-| Claude crew failed twice | `blocked` → sit-down; P1 if job is critical |
-| Bank empty | Local only; Claude-floor jobs wait in queue |
+| Local crew failed (hit or vetting) `capo_retries_local` times | Claude if `allow_escalation`, else `blocked` + sit-down |
+| Claude crew failed twice | `blocked` + sit-down raised by code (D-015); P1 if job is critical. Don's answer restarts the count |
+| Bank closed (D-004) | Optional Claude requests run locally; Claude-floor jobs wait in the queue |
 
 **Example (adf_dacpac trade):** changes under shared-schema paths or ADF triggers set the floor to Claude *and* require a sit-down before PR.
 
@@ -809,7 +825,7 @@ Vetting output (trimmed) goes back to the Capo on retry via `--resume`.
 In many rackets, new jobs resemble work already in the codebase. Handing the Capo the closest past implementations is one of the biggest accuracy levers.
 
 - **v1 (lexical):** index `git log` (message, files touched, diff stats) and the manifest's `old_jobs.sources` (defaulting to the trade's). Match job title/description with ripgrep and keyword scoring. Return the top 3 past commits and file paths.
-- **v2 (semantic):** embed commit messages and file summaries with `nomic-embed-text` via Ollama, stored with `sqlite-vec` in a per-racket table. Hybrid score = lexical + semantic.
+- **v2 (semantic):** embed commit messages and file summaries with `nomic-embed-text` via Ollama, stored as float32 BLOBs in a per-racket table and scored with brute-force cosine. Hybrid score = 0.6 × lexical + 0.4 × semantic; results under 0.2 dropped (D-019).
 - The Consigliere pulls these with `search_old_jobs` and includes the relevant ones in the contract: "These past changes are the closest examples. Match their structure, naming and parameterisation unless the job says otherwise."
 - The index is per racket and never crosses rackets.
 
@@ -877,6 +893,7 @@ borgata/
 │   │   └── prompts/               # system.md, contract.md
 │   ├── capo/
 │   │   ├── system.md              # appended system prompt for every Capo
+│   │   ├── contract.md            # contract template
 │   │   └── tools.toml             # default allow/deny lists
 │   └── modelfiles/
 │       ├── borgata-capo.Modelfile
@@ -919,6 +936,7 @@ borgata/
 │   ├── capo/
 │   │   ├── dispatcher.py
 │   │   ├── turf.py                # git worktrees
+│   │   ├── crew_floor.py          # §10 floor + clamp (shared with the Consigliere's guards)
 │   │   └── contract.py
 │   ├── vetting/
 │   │   ├── runner.py
@@ -1032,15 +1050,21 @@ Any racket with a history of completed jobs provides ground truth.
 
 Output: `bench/reports/<date>.md` with a table per job and totals.
 
+Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,borgata_local]`. Cases file format and configurations: `src/borgata/bench/cases.py`; design: D-020.
+
 ---
 
 ## 19. Open questions and things to verify
 
 - [x] Local model: `qwen3.8:27b` (installed). Smoke test 2026-09-24: headless Claude Code through Ollama's Anthropic endpoint fixed a one-line bug and added a function correctly in ~95 s, ~75 s of it prompt processing (~22k-token system prompt).
+- [x] Headless result shape (Claude Code 2.1.282): `--json-schema` works on the local crew too (`structured_output`); `total_cost_usd` is an estimate for local models (`costBasis: unknown`), so the local crew reports 0.
+- Data point 2026-09-24: a dev job delegated to `qwen3.8:27b` (two CLI commands + tests) ran 14 turns / 9 min and died on `response exceeded the 32000 output token maximum` with no changes. Claude Code reported `subtype: success` with `is_error: true`, so the dispatcher treats a hit as succeeded only with `is_error` false and a structured result.
+- Phase 1 acceptance 2026-09-24, same one-line fix on both crews: Claude (`opus`) 20 s, 96k input tokens, $0.20; local (`qwen3.8:27b`) 12 min, 170k input tokens, $0. Both committed the fix with a structured result. The default 45-min wall clock suits local hits; parallel local hits will be prompt-processing bound (§6.2).
+- First real replay 2026-09-25 (`bench/reports/`, job: add `job add`/`job list` CLI): plain local 1634 s vetted; plain Claude 104 s vetted, $0.49; Borgata with Qwen as Consigliere 1503 s → PR, vetting passed, wrote a dossier page; Borgata fallback 1325 s → PR. All local runs $0. Convention match was low (4–12%) because the real commit also touched unrelated files; prefer single-purpose commits as cases.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
 - [ ] Real memory headroom: `num_ctx` and `NUM_PARALLEL` for `qwen3.8:27b` with 2 concurrent local hits plus agent ticks.
-- [ ] How a Claude-crew Consigliere or Underboss agent authenticates: an API key via `langchain-anthropic` (Keychain) vs another route. Capo hits use Claude Code's own auth.
+- [x] How a Claude-crew Consigliere or Underboss agent authenticates: Keychain API key via `langchain-anthropic`, else the tick runs on the local crew (D-011). Capo hits use Claude Code's own auth.
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.
 - [ ] Which front (git host) each racket uses.
@@ -1088,7 +1112,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 | Vetting | Deterministic verification steps a job must pass |
 | Omertà | The mandatory secret-scan vetting step |
 | Old jobs | Pattern retrieval over similar past work |
-| The Bank | Claude daily budget |
+| The Bank | Whether Claude-crew work may run, from Claude Code's weekly-limit signal |
 | Lay low | Global pause / kill switch |
 | Tick | One bounded unit of Consigliere work between checkpoints |
 | Crew floor | Minimum crew code requires for a hit |

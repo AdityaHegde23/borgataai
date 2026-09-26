@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · {{ racket_id }}{% endblock %}
+{% block content %}
+<p class="crumbs small"><a href="/r/{{ racket_id }}#dossier">{{ racket_id }}</a> / wiki / {{ name }}</p>
+<div class="racket-grid">
+  <article class="panel main-col wiki">
+    <div class="wiki-head">
+      <h1>{{ name }}</h1>
+      <span class="spacer"></span>
+      <a class="button" href="/r/{{ racket_id }}/wiki/{{ name }}/edit">{{ "Edit" if page else "Create" }}</a>
+    </div>
+    {% if page %}
+      {% if page.meta %}
+        <dl class="frontmatter small">
+          {% for k, v in page.meta.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+        </dl>
+      {% endif %}
+      <div class="prose">{{ page.body_html | safe }}</div>
+    {% else %}
+      <p class="muted">This page doesn't exist yet.</p>
+    {% endif %}
+  </article>
+  <aside class="side-col">
+    <section class="panel">
+      <h2>Backlinks <span class="count">{{ backlinks | length }}</span></h2>
+      <ul class="files backlinks">
+        {% for b in backlinks %}<li><a href="/r/{{ racket_id }}/wiki/{{ b }}">{{ b }}</a></li>
+        {% else %}<li class="muted small">Nothing links here.</li>{% endfor %}
+      </ul>
+    </section>
+    {% if page and page.links %}
+    <section class="panel">
+      <h2>Links</h2>
+      <ul class="files">
+        {% for l in page.links %}<li><a href="/r/{{ racket_id }}/wiki/{{ l }}"{% if l not in pages %} class="missing"{% endif %}>{{ l }}</a></li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    <section class="panel">
+      <h2>Pages</h2>
+      <ul class="files">
+        {% for p in pages %}<li><a href="/r/{{ racket_id }}/wiki/{{ p }}"{% if p == name %} class="on"{% endif %}>{{ p }}</a></li>{% endfor %}
+      </ul>
+    </section>
+  </aside>
+</div>
+{% endblock %}

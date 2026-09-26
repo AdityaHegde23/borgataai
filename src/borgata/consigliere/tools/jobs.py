@@ -1,0 +1,159 @@
+"""Job tools: list, read, create, prioritise. All confined to this racket."""
+
+from __future__ import annotations
+
+import json
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from borgata.consigliere import guards
+from borgata.consigliere.context import TickContext
+from borgata.consigliere.tools.base import Tool, as_text
+from borgata.db import jobs as jobs_repo
+from borgata.db import ledger, whispers
+from borgata.db.tx import transaction
+
+Status = Literal[
+    "backlog",
+    "ready",
+    "in_progress",
+    "vetting",
+    "in_review",
+    "done",
+    "blocked",
+    "sitdown",
+    "failed",
+    "cancelled",
+]
+
+
+class ListJobs(BaseModel):
+    status: Status | None = Field(None, description="Only jobs in this status")
+
+
+def list_jobs(ctx: TickContext, a: ListJobs) -> str:
+    jobs = jobs_repo.list_for_racket(ctx.conn, ctx.racket.id, a.status)
+    return as_text(
+        [
+            {
+                "id": j.id,
+                "title": j.title,
+                "status": j.status,
+                "priority": j.priority,
+                "critical": j.critical,
+                "attempts": j.attempts,
+            }
+            for j in jobs
+        ]
+        or "no jobs"
+    )
+
+
+class ReadJob(BaseModel):
+    job_id: str
+
+
+def read_job(ctx: TickContext, a: ReadJob) -> str:
+    job = guards.own_job(ctx, a.job_id)
+    hits = ctx.conn.execute(
+        "SELECT id, crew, status, exit_reason, result FROM hits WHERE job_id = ? "
+        "AND role = 'capo' ORDER BY rowid DESC LIMIT 5",
+        (job.id,),
+    ).fetchall()
+    past = []
+    for h in hits:
+        result = json.loads(h["result"]) if h["result"] else {}
+        structured = result.get("structured") or {}
+        vetting = result.get("vetting") or {}
+        past.append(
+            {
+                "hit": h["id"],
+                "crew": h["crew"],
+                "status": h["status"],
+                "reason": h["exit_reason"],
+                "summary": structured.get("summary"),
+                "vetting_passed": vetting.get("passed"),
+            }
+        )
+    feedback = ctx.conn.execute(
+        "SELECT value FROM family WHERE key = ?", (f"pr_feedback:{job.id}",)
+    ).fetchone()
+    return as_text(
+        {
+            "id": job.id,
+            "title": job.title,
+            "description": job.description,
+            "status": job.status,
+            "priority": job.priority,
+            "critical": job.critical,
+            "attempts": job.attempts,
+            "branch": job.branch,
+            "pr_url": job.pr_url,
+            "source": job.source,
+            "recent_hits": past,
+            "pr_feedback": feedback["value"] if feedback else None,
+        }
+    )
+
+
+class CreateJob(BaseModel):
+    title: str = Field(max_length=200)
+    description: str = Field("", max_length=4000)
+    parent_id: str | None = None
+    priority: int = Field(3, ge=1, le=5)
+
+
+def create_job(ctx: TickContext, a: CreateJob) -> str:
+    guards.can_create_job(ctx)
+    if a.parent_id:
+        guards.own_job(ctx, a.parent_id)
+    guards.clean_text(ctx, a.title + "\n" + a.description, "job text", 4200)
+    with transaction(ctx.conn):
+        job = jobs_repo.create(
+            ctx.conn,
+            ctx.racket.id,
+            a.title,
+            description=a.description,
+            source="consigliere",
+            priority=a.priority,
+            parent_id=a.parent_id,
+        )
+        ledger.write(ctx.conn, ctx.actor, "job_created", racket_id=ctx.racket.id, job_id=job.id)
+        whispers.add(ctx.conn, "job_added", racket_id=ctx.racket.id, job_id=job.id)
+    ctx.jobs_created += 1
+    return f"created {job.id}"
+
+
+class SetJobPriority(BaseModel):
+    job_id: str
+    priority: int = Field(ge=1, le=5)
+
+
+def set_job_priority(ctx: TickContext, a: SetJobPriority) -> str:
+    job = guards.own_job(ctx, a.job_id)
+    guards.not_critical_change(job)
+    with transaction(ctx.conn):
+        ctx.conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", (a.priority, job.id))
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "job_reprioritised",
+            racket_id=ctx.racket.id,
+            job_id=job.id,
+            detail={"priority": a.priority},
+        )
+    return f"{job.id} priority {a.priority}"
+
+
+TOOLS = [
+    Tool("list_jobs", "List this racket's jobs, optionally by status.", ListJobs, list_jobs),
+    Tool("read_job", "A job's details, recent hits, vetting and PR feedback.", ReadJob, read_job),
+    Tool("create_job", "Add or split a job (max 5 per tick).", CreateJob, create_job),
+    Tool(
+        "set_job_priority",
+        "Reorder a job (1 = highest). Not for Don's critical jobs.",
+        SetJobPriority,
+        set_job_priority,
+    ),
+]

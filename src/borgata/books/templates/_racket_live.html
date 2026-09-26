@@ -1,0 +1,85 @@
+<div id="racket-live"
+     hx-get="/r/{{ racket.id }}/fragments/live?page={{ tick_page }}" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  <section class="panel">
+    <h2>Jobs <span class="count">{{ jobs | length }}</span>
+      {% if sitdown_count %}<a class="badge alert" href="#sitdowns">{{ sitdown_count }} sit-down{{ "s" if sitdown_count != 1 }}</a>{% endif %}
+    </h2>
+    {% if jobs %}
+    <table class="dense">
+      <thead><tr><th>Job</th><th>Title</th><th>Status</th><th>Pri</th><th>Tries</th><th>Crew</th><th>Branch</th><th></th></tr></thead>
+      <tbody>
+        {% for j in jobs %}
+        <tr>
+          <td class="mono small">{{ j.id }}</td>
+          <td>{{ j.title }}{% if j.critical %} <span class="badge alert">critical</span>{% endif %}
+            {% if j.description %}<div class="muted small clamp">{{ j.description }}</div>{% endif %}</td>
+          <td><span class="status s-{{ j.status }}">{{ j.status | replace("_", " ") }}</span></td>
+          <td>{{ j.priority }}</td>
+          <td>{{ j.attempts }}</td>
+          <td>{{ j.crew_used or "–" }}</td>
+          <td class="mono small">{{ j.branch or "–" }}</td>
+          <td>{% if j.pr_url %}<a href="{{ j.pr_url | web_url }}" rel="noopener" target="_blank">PR</a>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">No jobs yet.</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Recent hits</h2>
+    {% if hits %}
+    <table class="dense">
+      <thead><tr><th>Hit</th><th>Role</th><th>Crew</th><th>Model</th><th>Status</th><th>Time</th><th>Cost</th><th>Result</th></tr></thead>
+      <tbody>
+        {% for h in hits %}
+        {% set s = h.structured %}
+        <tr>
+          <td class="mono small">{{ h.hit.id }}<div class="muted">{{ h.hit.started_at | ts }}</div></td>
+          <td>{{ h.hit.role }}</td>
+          <td>{{ h.hit.crew or "–" }}</td>
+          <td class="small">{{ h.hit.model }}</td>
+          <td><span class="status h-{{ h.hit.status }}">{{ h.hit.status }}</span>
+            {% if h.hit.exit_reason %}<div class="muted small">{{ h.hit.exit_reason }}</div>{% endif %}</td>
+          <td>{{ h.duration_s | duration }}</td>
+          <td>{{ h.hit.cost_usd | usd }}</td>
+          <td class="small">
+            {% if s.summary %}<div>{% if s.status %}<strong>{{ s.status }}</strong>: {% endif %}{{ s.summary }}</div>{% endif %}
+            {% if s.learnings %}<ul class="learnings">{% for l in s.learnings %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+            {% if h.branch %}<div class="mono muted">{{ h.branch }}</div>{% endif %}
+            {% if h.pr_url %}<a href="{{ h.pr_url | web_url }}" rel="noopener" target="_blank">PR</a>{% endif %}
+            {% if h.hit.log_path %}<div class="mono muted" title="log">{{ h.hit.log_path }}</div>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">No hits yet.</p>{% endif %}
+  </section>
+
+  <section class="panel" id="ticks">
+    <h2>Consigliere tick log <span class="count">{{ tick_total }}</span></h2>
+    {% if ticks %}
+    <table class="dense ledger">
+      <thead><tr><th>When</th><th>Action</th><th>Job</th><th>Detail</th></tr></thead>
+      <tbody>
+        {% for t in ticks %}
+        <tr>
+          <td class="small">{{ t.ts | ts }}</td>
+          <td class="mono small">{{ t.action }}</td>
+          <td class="mono small">{{ t.job_id or "" }}</td>
+          <td class="mono small detail">{{ t.detail or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if tick_pages > 1 %}
+      <p class="pager small">
+        {% if tick_page > 0 %}<a href="/r/{{ racket.id }}?page={{ tick_page - 1 }}#ticks">newer</a>{% endif %}
+        page {{ tick_page + 1 }} of {{ tick_pages }}
+        {% if tick_page + 1 < tick_pages %}<a href="/r/{{ racket.id }}?page={{ tick_page + 1 }}#ticks">older</a>{% endif %}
+      </p>
+    {% endif %}
+    {% else %}<p class="muted">The Consigliere hasn't ticked yet.</p>{% endif %}
+  </section>
+</div>

@@ -1,0 +1,311 @@
+"""Don's actions on the Books: row updates, a ledger row and a whisper, in one transaction.
+
+The Books never run hits or agents. They record what Don decided and whisper it; the
+Underboss engine acts on the whispers (kills hits, resumes Consigliere threads, ...).
+Whisper types and payloads written here:
+
+    flag_changed       racket   {"fields": [...]}  (pause/resume add "status")
+    job_added          racket, job
+    sitdown_answered   racket, job?  {"sitdown": id}
+    kill_hit           racket?, job?  {"hit": id}
+    lay_low            {"on": bool, "now": bool}
+    bank_changed       {"state": "open" | "closed"}
+    raw_added          racket   {"file": name}
+    wiki_edited        racket   {"page": name}
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+import structlog
+
+from borgata.books import state
+from borgata.clock import now_iso
+from borgata.db import jobs as jobs_repo
+from borgata.db import ledger, whispers
+from borgata.db import rackets as rackets_repo
+from borgata.db.tx import transaction
+from borgata.models import Job, Racket
+from borgata.recruiter import onboarding_job
+
+ACTOR = "don"
+PRIORITIES = ("P1", "P2", "P3", "P4")
+CREWS = ("local", "claude")
+_ASSOCIATE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
+TITLE_MAX = 200
+TEXT_MAX = 20_000
+
+log = structlog.get_logger(__name__)
+
+
+class BooksError(Exception):
+    """Don asked for something that can't be done; the message says why."""
+
+
+class NotFoundError(BooksError):
+    """The racket, sit-down or hit doesn't exist."""
+
+
+@dataclass(frozen=True)
+class Flags:
+    blessed: bool
+    priority: str
+    crew: str
+    consigliere_crew: str
+    allow_escalation: bool
+    deadline: str | None
+    associates: tuple[str, ...]
+
+
+def parse_flags(
+    *,
+    blessed: bool,
+    priority: str,
+    crew: str,
+    consigliere_crew: str,
+    allow_escalation: bool,
+    deadline: str,
+    associates: str,
+) -> Flags:
+    """Validate the flags form. Associates come as a comma-separated list."""
+    if priority not in PRIORITIES:
+        raise BooksError(f"priority must be one of {', '.join(PRIORITIES)}")
+    if crew not in CREWS or consigliere_crew not in CREWS:
+        raise BooksError("crew must be local or claude")
+    deadline = deadline.strip()
+    if deadline:
+        try:
+            deadline = date.fromisoformat(deadline).isoformat()
+        except ValueError as exc:
+            raise BooksError(f"deadline must be a date (YYYY-MM-DD), got {deadline!r}") from exc
+    names = tuple(dict.fromkeys(a.strip() for a in associates.split(",") if a.strip()))
+    bad = [a for a in names if not _ASSOCIATE.match(a)]
+    if bad:
+        raise BooksError(f"bad associate names: {', '.join(bad)}")
+    return Flags(
+        blessed=blessed,
+        priority=priority,
+        crew=crew,
+        consigliere_crew=consigliere_crew,
+        allow_escalation=allow_escalation,
+        deadline=deadline or None,
+        associates=names,
+    )
+
+
+def set_flags(conn: sqlite3.Connection, racket_id: str, flags: Flags) -> list[str]:
+    """Apply the flags form. Returns the changed fields (nothing is written if none)."""
+    with transaction(conn):
+        racket = _live_racket(conn, racket_id)
+        changes = _flag_changes(racket, flags)
+        if not changes:
+            return []
+        conn.execute(
+            """
+            UPDATE rackets SET blessed = ?, priority = ?, crew = ?, consigliere_crew = ?,
+              allow_escalation = ?, deadline = ?, associates = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                int(flags.blessed),
+                flags.priority,
+                flags.crew,
+                flags.consigliere_crew,
+                int(flags.allow_escalation),
+                flags.deadline,
+                _json_list(flags.associates),
+                now_iso(),
+                racket_id,
+            ),
+        )
+        ledger.write(conn, ACTOR, "flags_changed", racket_id=racket_id, detail=changes)
+        if "blessed" in changes:
+            action = "racket_blessed" if flags.blessed else "racket_unblessed"
+            ledger.write(conn, ACTOR, action, racket_id=racket_id)
+            if flags.blessed:
+                onboarding_job(conn, racket_id)  # the Consigliere's first job (§8.7)
+        fields = sorted(changes)
+        whispers.add(conn, "flag_changed", racket_id=racket_id, payload={"fields": fields})
+    log.info("books_flags_changed", racket=racket_id, fields=fields)
+    return fields
+
+
+def _flag_changes(racket: Racket, flags: Flags) -> dict[str, Any]:
+    current = {
+        "blessed": racket.blessed,
+        "priority": racket.priority,
+        "crew": racket.crew,
+        "consigliere_crew": racket.consigliere_crew,
+        "allow_escalation": racket.allow_escalation,
+        "deadline": racket.deadline,
+        "associates": list(racket.associates),
+    }
+    wanted = {**flags.__dict__, "associates": list(flags.associates)}
+    return {k: [current[k], wanted[k]] for k in current if current[k] != wanted[k]}
+
+
+def _json_list(values: tuple[str, ...]) -> str:
+    return json.dumps(list(values))
+
+
+def set_paused(conn: sqlite3.Connection, racket_id: str, paused: bool) -> None:
+    """Pause (active -> paused) or resume (paused -> active) a racket."""
+    want, frm = ("paused", "active") if paused else ("active", "paused")
+    with transaction(conn):
+        racket = _live_racket(conn, racket_id)
+        if racket.status != frm:
+            raise BooksError(f"racket {racket_id!r} is {racket.status}, not {frm}")
+        rackets_repo.set_status(conn, racket_id, want)
+        ledger.write(
+            conn, ACTOR, "racket_paused" if paused else "racket_resumed", racket_id=racket_id
+        )
+        whispers.add(
+            conn,
+            "flag_changed",
+            racket_id=racket_id,
+            payload={"fields": ["status"], "status": want},
+        )
+
+
+def add_job(
+    conn: sqlite3.Connection,
+    racket_id: str,
+    *,
+    title: str,
+    description: str,
+    priority: int,
+    critical: bool,
+) -> Job:
+    title = title.strip()
+    if not title or len(title) > TITLE_MAX:
+        raise BooksError(f"a job needs a title of at most {TITLE_MAX} characters")
+    if not 1 <= priority <= 5:
+        raise BooksError("job priority must be 1 (highest) to 5")
+    if len(description) > TEXT_MAX:
+        raise BooksError(f"description is longer than {TEXT_MAX} characters")
+    with transaction(conn):
+        _live_racket(conn, racket_id)
+        job = jobs_repo.create(
+            conn,
+            racket_id,
+            title,
+            description=description.strip() or None,
+            source="don",
+            priority=priority,
+            critical=critical,
+        )
+        ledger.write(conn, ACTOR, "job_added", racket_id=racket_id, job_id=job.id)
+        whispers.add(conn, "job_added", racket_id=racket_id, job_id=job.id)
+    return job
+
+
+def answer_sitdown(conn: sqlite3.Connection, racket_id: str, sitdown_id: str, answer: str) -> None:
+    """Record Don's answer. The ledger and whisper carry only the id, never the details."""
+    answer = answer.strip()
+    if not answer or len(answer) > TEXT_MAX:
+        raise BooksError(f"an answer must be 1 to {TEXT_MAX} characters")
+    with transaction(conn):
+        row = conn.execute(
+            "SELECT job_id FROM sitdowns WHERE id = ? AND racket_id = ? AND status = 'open'",
+            (sitdown_id, racket_id),
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"no open sit-down {sitdown_id!r} for racket {racket_id!r}")
+        conn.execute(
+            "UPDATE sitdowns SET answer = ?, answered_at = ?, status = 'answered' WHERE id = ?",
+            (answer, now_iso(), sitdown_id),
+        )
+        detail = {"sitdown": sitdown_id}
+        job_id = row["job_id"]
+        ledger.write(
+            conn, ACTOR, "sitdown_answered", racket_id=racket_id, job_id=job_id, detail=detail
+        )
+        whispers.add(conn, "sitdown_answered", racket_id=racket_id, job_id=job_id, payload=detail)
+
+
+def kill_hit(conn: sqlite3.Connection, hit_id: str) -> None:
+    """Ask the engine to kill a running or queued hit."""
+    with transaction(conn):
+        row = conn.execute(
+            "SELECT racket_id, job_id, status FROM hits WHERE id = ?", (hit_id,)
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"no hit {hit_id!r}")
+        if row["status"] not in ("running", "queued"):
+            raise BooksError(f"hit {hit_id!r} is {row['status']}")
+        ids = {"racket_id": row["racket_id"], "job_id": row["job_id"]}
+        ledger.write(conn, ACTOR, "kill_requested", **ids, detail={"hit": hit_id})
+        whispers.add(conn, "kill_hit", **ids, payload={"hit": hit_id})
+
+
+def set_lying_low(conn: sqlite3.Connection, on: bool, *, now: bool = False) -> None:
+    """Global pause. `now` (only with on) also asks the engine to kill running hits."""
+    payload = {"on": on, "now": on and now}
+    with transaction(conn):
+        state.put(conn, state.LYING_LOW, "1" if on else "0")
+        ledger.write(conn, ACTOR, "lay_low", detail=payload)
+        whispers.add(conn, "lay_low", payload=payload)
+
+
+def set_bank(conn: sqlite3.Connection, open_: bool) -> None:
+    """Flip the Bank switch (D-004): closed means Claude-crew hits are off."""
+    value = "open" if open_ else "closed"
+    with transaction(conn):
+        state.put(conn, state.BANK, value)
+        ledger.write(conn, ACTOR, "bank_changed", detail={"state": value})
+        whispers.add(conn, "bank_changed", payload={"state": value})
+
+
+def record_raw_added(conn: sqlite3.Connection, racket_id: str, name: str, size: int) -> None:
+    with transaction(conn):
+        ledger.write(
+            conn, ACTOR, "raw_added", racket_id=racket_id, detail={"file": name, "bytes": size}
+        )
+        whispers.add(conn, "raw_added", racket_id=racket_id, payload={"file": name})
+
+
+def record_wiki_edited(conn: sqlite3.Connection, racket_id: str, page: str) -> None:
+    with transaction(conn):
+        ledger.write(conn, ACTOR, "wiki_edited", racket_id=racket_id, detail={"page": page})
+        whispers.add(conn, "wiki_edited", racket_id=racket_id, payload={"page": page})
+
+
+def get_racket(conn: sqlite3.Connection, racket_id: str) -> Racket:
+    racket = rackets_repo.get(conn, racket_id)
+    if racket is None:
+        raise NotFoundError(f"no racket {racket_id!r}")
+    return racket
+
+
+def _live_racket(conn: sqlite3.Connection, racket_id: str) -> Racket:
+    racket = get_racket(conn, racket_id)
+    if racket.status == "archived":
+        raise BooksError(f"racket {racket_id!r} is archived")
+    return racket
+
+
+def answer_family_sitdown(conn: sqlite3.Connection, sitdown_id: str, answer: str) -> None:
+    """Don answers a family-level question; the Underboss agent reads it next tick."""
+    answer = answer.strip()
+    if not answer:
+        raise BooksError("the answer is empty")
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE family_sitdowns SET status = 'answered', answer = ?, answered_at = ? "
+            "WHERE id = ? AND status = 'open'",
+            (answer, now_iso(), sitdown_id),
+        )
+        if cur.rowcount != 1:
+            raise BooksError("no open family sit-down with that id")
+        ledger.write(conn, ACTOR, "family_sitdown_answered", detail={"id": sitdown_id})
+        whispers.add(conn, "family_sitdown_answered", payload={"id": sitdown_id})
+        conn.execute(
+            "INSERT INTO family (key, value) VALUES ('underboss_wake', 'don_answer') "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )

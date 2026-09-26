@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ name }} · {{ racket_id }}{% endblock %}
+{% block content %}
+<p class="crumbs small"><a href="/r/{{ racket_id }}#dossier">{{ racket_id }}</a> / wiki /
+  <a href="/r/{{ racket_id }}/wiki/{{ name }}">{{ name }}</a> / edit</p>
+<section class="panel">
+  <h1>{{ "Edit" if exists else "Create" }} {{ name }}</h1>
+  <form method="post" action="/r/{{ racket_id }}/wiki/{{ name }}" class="wiki-edit">
+    <textarea name="text" rows="28" spellcheck="true">{{ text }}</textarea>
+    <div class="row">
+      <p class="muted small">Markdown with YAML frontmatter; link pages with [[page]]. No secrets.</p>
+      <span class="spacer"></span>
+      <a class="button" href="/r/{{ racket_id }}/wiki/{{ name }}">Cancel</a>
+      <button class="primary">Save</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

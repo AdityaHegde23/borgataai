@@ -1,0 +1,49 @@
+<section class="panel family" id="family"
+         hx-get="/fragments/family" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  <h2>Family</h2>
+  <div class="control">
+    <div>
+      <strong>Lay low</strong>
+      {% if family.lying_low %}<span class="badge warn">lying low</span>
+      {% else %}<span class="badge ok">working</span>{% endif %}
+      <p class="muted small">Global pause: no new hits are dispatched.</p>
+    </div>
+    <div class="buttons">
+      {% if family.lying_low %}
+        <form method="post" action="/family/lay-low">
+          <input type="hidden" name="on" value="0">
+          <button>Back to work</button>
+        </form>
+      {% else %}
+        <form method="post" action="/family/lay-low">
+          <input type="hidden" name="on" value="1">
+          <button>Lay low</button>
+        </form>
+        <form method="post" action="/family/lay-low"
+              onsubmit="return confirm('Lay low now and kill every running hit?')">
+          <input type="hidden" name="on" value="1">
+          <input type="hidden" name="now" value="1">
+          <button class="danger">Lay low now</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+  <div class="control">
+    <div>
+      <strong>The Bank</strong>
+      {% if family.bank_open %}<span class="badge ok">open</span>
+      {% else %}<span class="badge warn">closed</span>{% endif %}
+      <p class="muted small">Claude crew today: {{ family.claude_spend_today | usd }}.
+        Closed means local crew only.</p>
+    </div>
+    <div class="buttons">
+      <form method="post" action="/family/bank">
+        {% if family.bank_open %}
+          <input type="hidden" name="state" value="closed"><button>Close the Bank</button>
+        {% else %}
+          <input type="hidden" name="state" value="open"><button>Open the Bank</button>
+        {% endif %}
+      </form>
+    </div>
+  </div>
+</section>

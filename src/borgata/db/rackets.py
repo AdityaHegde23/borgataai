@@ -65,6 +65,14 @@ def set_blessed(conn: sqlite3.Connection, racket_id: str, blessed: bool) -> bool
     return cur.rowcount == 1
 
 
+def touch_progress(conn: sqlite3.Connection, racket_id: str) -> None:
+    now = now_iso()
+    conn.execute(
+        "UPDATE rackets SET last_progress_at = ?, updated_at = ? WHERE id = ?",
+        (now, now, racket_id),
+    )
+
+
 def set_status(conn: sqlite3.Connection, racket_id: str, status: RacketStatus) -> bool:
     cur = conn.execute(
         "UPDATE rackets SET status = ?, updated_at = ? WHERE id = ?",

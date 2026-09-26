@@ -1,0 +1,124 @@
+# Decisions made without Don
+
+Don asked (2026-09-24) for all remaining phases to be built without check-ins, with every
+decision taken on his behalf recorded here so he can review and patch later. Each entry: what,
+why, and how to undo it. The spec (`docs/PROJECT.md`) is updated in the same change as always;
+this file is the audit trail.
+
+Format: `D-NNN · date · area` then **Decision / Why / Undo**.
+
+---
+
+### D-001 · 2026-09-24 · Ollama service settings
+**Decision:** `~/Library/LaunchAgents/sh.brew.ollama.plist` now sets `OLLAMA_CONTEXT_LENGTH=65536`, `OLLAMA_KEEP_ALIVE=10m` (Don's choice), `OLLAMA_NUM_PARALLEL=2`, `OLLAMA_MAX_LOADED_MODELS=2`, on top of the existing flash attention and q8_0 KV cache.
+**Why:** the default 32k context made the delegated Qwen job run out of room (its prompt reached 32,665 tokens). Two slots: one for the single local Capo, one so the short Consigliere/Underboss requests run alongside it instead of evicting the Capo's prompt cache (Don: "have them wait in parallel and run in between"). 48 GB fits two 64k slots of `qwen3.8:27b`.
+**Undo:** edit the plist, then `launchctl bootout gui/$(id -u)/sh.brew.ollama && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/sh.brew.ollama.plist`. Note: `brew services` may rewrite the plist on upgrade; re-apply if so.
+
+### D-002 · 2026-09-24 · Local concurrency: one Capo lane, one agent lane
+**Decision:** at most **1** local-crew Capo hit at a time (spec said 2). Consigliere and Underboss agent ticks on the local crew use a separate lane of 1, so they interleave with a running Capo rather than queue behind it. Claude-crew limits unchanged (3 Capos, 2 Consigliere ticks).
+**Why:** measured: one 27B model on one GPU; parallel Capos only slow each other down, and each needs its own 64k KV cache.
+**Undo:** `[engine]` limits in `config/borgata.toml`.
+
+### D-003 · 2026-09-24 · Crew routing by racket priority (Don's rule, encoded)
+**Decision:** P1 rackets: Capo crew floor is `claude` (Opus). P2–P4: `local` by default; the engine may upgrade a hit to `claude` when the local Capo lane is busy and the Bank is open, and never when the Bank is closed. Critical jobs, `crew = claude` and trade floors still force Claude. Written into `config/underboss/priorities.md` (master data) and PROJECT.md §10.
+**Why:** Don's instruction; keeps P1 quality high and uses local capacity for the rest.
+**Undo:** `capo/crew_floor.py` and `priorities.md`.
+
+### D-004 · 2026-09-24 · The Bank reads Claude Code's own limit signal
+**Decision:** no spend accounting. Every Claude-crew hit runs with `--output-format stream-json`, whose `rate_limit_event` carries the plan's `seven_day` and `five_hour` utilization and `resetsAt`. The engine stores the latest reading (family `bank_usage`) and derives the Bank: **closed** when seven-day utilization ≥ 0.95, when a hit reports a limit rejection, or when Don closes it (`borgata bank close`); it reopens at `resetsAt` (or when Don opens it). P2–P4 hits may be **upgraded** to Claude only while seven-day utilization < 0.70, keeping the rest for P1. Per-job `--max-budget-usd` caps stay; hit costs are still recorded for visibility.
+**Why:** Don's plan is Enterprise with a weekly limit shown in Claude Code; he asked not to build tracking. Claude Code already reports it on every run (verified 2026-09-24: `seven_day` 0.82, `five_hour` 0.16).
+**Undo:** thresholds in `[engine]` (`bank_close_at`, `upgrade_ceiling`); logic in `underboss/engine/bank.py`.
+
+### D-005 · 2026-09-24 · Parallel build with Opus agents; stacked PRs
+**Decision:** independent modules (Books, vetting, dossier wiki, Wire/Lookout/P1, associates/old jobs) are built by parallel Opus agents on their own worktrees and branches; Claude (the lead session) builds the engine and Consigliere, reviews every branch, renumbers migrations on integration, and lands work as stacked phase PRs for Don to merge in order. Nothing is merged by an agent.
+**Why:** Don allowed parallel agents; the core that carries guards, isolation and P1 stays with the lead.
+**Undo:** n/a (process).
+
+### D-006 · 2026-09-24 · Hits run in their own runner process; stream-json output
+**Decision:** the engine never runs a hit in-process. It claims a queued hit atomically and spawns `python -m borgata.capo.runner <hit>`, which launches `claude -p` in its own process group and records the result. Output is `stream-json`, so the output file grows as the Capo works; stall = no output and no turf file change for 10 min. Kills go through a kill-request file plus SIGKILL to the process group, so the runner records why (stall → `timeout`; Don → `killed`; lay low / lost → `killed` and the job goes back to `ready` without counting an attempt). After a crash or reboot, the engine reconciles: a `running` hit whose runner is gone is marked lost and its job requeued.
+**Why:** the engine can restart without killing hits, and state stays correct after a reboot (Phase 2 acceptance).
+**Undo:** n/a (structural).
+
+### D-007 · 2026-09-24 · Direct dispatch until the Consigliere exists
+**Decision:** `[engine] direct_dispatch = true` makes the engine itself send `ready` jobs (and Don's `backlog` jobs, since nothing triages them yet) of blessed, active rackets to Capos at the floor crew (the §8.2.4 fallback policy). Phase 3 switches the default to waking the Consigliere, which then decides.
+**Why:** lets Phase 2 be tested end to end before the Consigliere exists.
+**Undo:** the flag.
+
+### D-008 · 2026-09-24 · launchd plists are generated, not loaded
+**Decision:** `borgata launchd render` writes plists for the Underboss engine, Lookout, Books and the daily Recruiter check into `launchd/`; `borgata launchd install` copies them to `~/Library/LaunchAgents` and loads them. Nothing is installed automatically.
+**Why:** starting always-on daemons on Don's Mac is his call; everything is ready for one command.
+**Undo:** `borgata launchd uninstall`.
+
+### D-009 · 2026-09-25 · Vetting hardening (built by the vetting agent, reviewed)
+**Decision:** Omertà scans every line *added* anywhere in base..HEAD (a key added then deleted still fails), via `gitleaks stdin` with a Borgata-owned config, `--ignore-gitleaks-allow` and an empty ignore path, so a Capo can't commit a `.gitleaks.toml`, `.gitleaksignore` or `gitleaks:allow` that switches a rule off. Findings never carry the secret. Everything fails closed: missing gitleaks, bad refs, an unknown trade, a crashing step, or HEAD moving during vetting all fail. Scope checks every path touched by any commit on the branch (not just the net diff); `.git/` and `.borgata/` are always out of scope; symlinks pointing outside the repo fail. Commit hygiene is strict (conventional subjects, no merges, branch on the racket's prefix; `feat!:` rejected). Every vetting subprocess gets its own env allowlist and git runs with hooks and fsmonitor off. Python/web trades raise sit-downs on any dependency-manifest, lock-file or migration change.
+**Why:** a job is done when vetting passes, not when an agent says so (§2.5); vetting must hold against a Capo that is careless or adversarial.
+**Undo:** `src/borgata/vetting/`, `[vetting]` settings.
+
+### D-010 · 2026-09-25 · Dossier engine details (built by the dossier agent, reviewed)
+**Decision:** Code owns page frontmatter (kind, summary ≤ 200 chars, sources required, updated). `[[links]]` must be slugs (no `../`, no absolute, no other namespace); links to pages not written yet are allowed and reported. The whole rendered page (frontmatter included) goes through Omertà; any finding refuses the write, and refusals are ledgered without the text. Search is BM25 over FTS5 with titles weighted 5×, all terms first then any term; index.md and log.md are read whole, not searched. docx is read with a small stdlib reader; pdf via `pypdf`; conversions cached in `<dossier>/.text/` (hidden, so never copied into a Capo's snapshot). Racket ids `underboss`, `family` and `books` are reserved.
+**Why:** keeps the wiki small, linked and safe for local models while every guard stays in code.
+**Undo:** `src/borgata/dossier/`, `[dossier]` settings.
+
+### D-011 · 2026-09-25 · Claude-crew Consigliere authenticates with a Keychain API key, else runs local
+**Decision:** a racket with `consigliere_crew = claude` uses `langchain-anthropic` with model `claude-opus-5-5` and the key in Keychain `borgata` / `anthropic_api_key`. If there is no key (Don's plan is Enterprise via Claude Code login, which the API can't use), the tick runs on the local crew and writes `consigliere_crew_fallback` to the ledger. Capo hits keep using Claude Code's own login. Answers §19's open question.
+**Why:** no secrets in config; a missing key must degrade, not stop the racket.
+**Undo:** `consigliere/agent.py`; set the Keychain key to enable the Claude crew for agents.
+
+### D-012 · 2026-09-25 · Consigliere shell mechanics
+**Decision:** (1) the tools node runs one tool call per graph step, so when LangGraph re-runs an interrupted node on resume, only that tool re-runs; (2) `send_capo`/`retry`/`call_sitdown` record what they started in family `consigliere_pending:<racket>` keyed by tool-call id, so a re-run picks it up instead of starting twice; (3) each process run is one tick with its own budget (tool calls, 400k tokens, 15 min), even when it resumes a paused thread; (4) two invalid model turns in a row, or a model error, switch the tick to the deterministic fallback, which uses the same guarded tools; (5) vetting runs in the tick runner before the resume value reaches the agent, and `open_pr` requires the latest vetting to have passed on the branch's current HEAD; (6) a job's Capo contract is the Consigliere's text inside the family contract template, with its allowed paths feeding the scope check; (7) every tool call is ledgered with free-text arguments reduced to their length; (8) Underboss orders reach a Consigliere through family `orders:<racket>`, read once at muster.
+**Why:** guards in code, bounded ticks, and correct resumes across processes.
+**Undo:** `src/borgata/consigliere/`.
+
+### D-013 · 2026-09-25 · Engine runs Consigliere ticks; PRs are polled
+**Decision:** `direct_dispatch` now defaults to false. The engine starts a Consigliere tick (its own process, `python -m borgata.consigliere.runner`, never imported by the engine) when a racket has news (job added, hit finished, sit-down answered, flags, raw docs, wiki edits, PR merged/rejected, orders) or every 2 h, one tick per racket at a time, within the agent lanes (local 1, Claude 2). Open PRs are polled through the racket's front every 10 min: merged → job `done` + kick-up; closed → job `ready` with the PR feedback in family `pr_feedback:<job>` and a wake. A lost tick is closed as `killed`; its checkpoint survives and the next tick resumes it. `borgata consigliere tick <racket> [--fallback]` runs one by hand. The CLI imports the Consigliere lazily so the engine process never loads LLM libraries (tested).
+**Why:** Phase 3 wiring; keeps the engine LLM-free even at runtime.
+**Undo:** `[engine] direct_dispatch = true` restores Phase 2 behaviour.
+
+### D-014 · 2026-09-25 · The Books (built by the Books agent, reviewed and wired)
+**Decision:** the Books only record decisions (rows + one ledger row + one whisper per action); the engine acts on the whispers (kill, lay low now, wakes). Every request must name a loopback host (blocks DNS rebinding) and every POST needs a same-origin Origin/Referer. Markdown renders with raw HTML off; only http(s) links render. Uploads refuse odd names, never overwrite (`-1`, `-2` suffixes), cap at 50 MB, and text uploads that fail Omertà are deleted and refused; wiki edits pass Omertà too. Blessing from the Books creates the onboarding job. Pause/resume only moves between `active` and `paused` (a racket in `sitdown` or `archived` can't be paused). Live refresh swaps only form-free fragments so typing isn't lost. Tests use `httpx2` (Starlette's current TestClient dependency). Not yet built: a log viewer, family-level sit-downs on the home page.
+**Why:** a local, single-user board that still resists cross-site and rebinding attacks and never stores secrets.
+**Undo:** `src/borgata/books/`.
+
+### D-015 · 2026-09-25 · Escalation counts real failures, resumes sessions, and asks Don itself
+**Decision:** a failure is a Capo hit that didn't succeed, or succeeded and failed vetting; hits killed by a reboot or lay low don't count. After `capo_retries_local` (default 2) local failures the crew floor becomes Claude (if `allow_escalation`, else the job is exhausted); after 2 Claude failures it is exhausted. On exhaustion the review step — code, not the agent — blocks the job, raises a sit-down with the vetting summary as context (urgency high if critical) and kicks up `blocked` + `sitdown_required`; the dispatcher refuses further hits. Don's answer restarts the count. A retry on the same crew continues the previous Claude Code session (`--resume <session>`, prompt = the feedback only); a retry that escalates to a new crew starts cold. Escalations are ledgered (`escalated`, `escalation_exhausted`).
+**Why:** §10's rules must hold even when the model misjudges; resuming keeps the Capo's context (§8.3).
+**Undo:** `src/borgata/capo/escalation.py`, `[limits] capo_retries_local`.
+
+### D-016 · 2026-09-25 · P1 wording waits at most 30 s, then the template goes out
+**Decision:** each tick the engine evaluates the P1 rules. A new alert (not already pending, not sent within the dedupe window) is stored as `p1_pending:<key>` and wakes the Underboss agent. The alert is sent as soon as the agent has worded it (`word_p1`), or after `p1_word_s` (default 30 s) with the rule's template — so a slow or dead model delays a P1 by at most that bound. P1s fire even while the family is lying low. Persistent conditions (a closed Bank, a blocked critical job) are checked against sent wires first, so they don't write a "suppressed" row every tick. `p1_word_s = 0` sends templates immediately.
+**Why:** §8.6 — only the engine decides; the agent only words; a template always covers it.
+**Undo:** `[engine] p1_word_s`.
+
+### D-017 · 2026-09-25 · The Underboss agent
+**Decision:** the Underboss agent runs on the shared guarded shell (`borgata/agentshell.py`, also used by the Consigliere), in its own process (`python -m borgata.underboss.agent.runner`), thread `underboss`, local crew by default (`[engine] underboss_crew`). The engine wakes it for P1 wording, the Morning Word (due from `morning_hour`, local time), alarming kick-ups (blocked, risk, sit-down required, or high urgency), Don's answers to family sit-downs, and every 4 h; it shares the local agent lane with Consigliere ticks. Its tools see only the Books' state (counts, flags, statuses — never job text, racket dossiers or sit-down details) and kick-ups; it acts through orders (family `orders:<racket>`, read once by that racket's Consigliere, which is woken by a whisper), wakes, pauses (never of a racket Don paused), boosts (≤ 24 h), family sit-downs (new table `family_sitdowns`, shown on the Books' home page), the Morning Word and P1 wording. With no model it publishes the templated Morning Word and nothing else. `[engine] underboss_agent = false` turns it off.
+**Why:** §3.2, §8.8, §8.9.
+**Undo:** `src/borgata/underboss/agent/`, `migrations/003_family_sitdowns.sql`.
+
+### D-018 · 2026-09-25 · Local crew: stable prompt prefix, and only the allowed tools
+**Decision:** the local crew's env adds two fixed Claude Code switches, `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system` and `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off` (constants, never inherited). Every Capo launch adds `--tools <the built-in tools its allow list names>`; local hits also drop `Task`/`Agent` (a subagent's different prompt would evict the agent lane's cache). `TodoWrite` is gone from the defaults (not a tool in Claude Code 2.1.282).
+**Why:** measured root cause of the slow local hits: Claude Code sends `role: "system"` turns mid-conversation, Ollama's `qwen3.8` renderer folds them into the top system block, so the prompt changed ~22k tokens in on every turn and llama.cpp (which can only resume a hybrid model from checkpoints near the end) re-read everything. With the fix the conversation is append-only: the calc job went from 1158 s / 10 full re-reads to 156 s / 1 (the cold first turn); `--tools` also cut the first prompt from ~24.6k to ~8k tokens. Both switches are internal to Claude Code: re-check after upgrades with `python3 bench/cache_probe/screen.py base` (should show `sys=[]`).
+**Undo:** `crews/local_ollama.py` `PREFIX_STABLE_ENV`, `capo/dispatcher.py` `_builtin_tools`.
+
+### D-019 · 2026-09-25 · Associates and old jobs (built by a parallel agent, reviewed and wired)
+**Decision:** `config/associates.toml` holds MCP launch specs with env *names* only; secret values resolve from Keychain (`borgata` / `<associate>:<VAR>`) into the per-hit `mcp.json` (0600, outside the turf, deleted after the hit). A hit gets exactly the racket's enabled associates with `--strict-mcp-config`; an unknown associate, a missing secret, or an egress associate while `[associates] allow_egress = false` refuses the hit. Old jobs: per-racket index of the base branch's commits (no merges), BM25 computed from that racket's own statistics (so another racket's commits can't shift scores), hybrid `0.6 × lexical + 0.4 × cosine` with `nomic-embed-text` via Ollama (vectors as float32 BLOBs, brute-force cosine — not `sqlite-vec`), results under 0.2 dropped. The Consigliere re-indexes incrementally at every muster, has a `search_old_jobs` tool, and code adds the closest past changes to every fresh contract (§12's wording).
+**Why:** §3.6, §12, §14; guards in code, isolation per racket, no new native dependency.
+**Undo:** `src/borgata/associates/`, `src/borgata/old_jobs/`, `[associates]`, `[old_jobs]`.
+
+### D-020 · 2026-09-25 · Replay benchmark design
+**Decision:** `borgata bench run <cases.yaml> [--configs …]` replays each case under each configuration: `plain_local` / `plain_claude` (Claude Code headless with Borgata's launch flags, the job text as contract, no Consigliere), `borgata_local` / `borgata_claude` (the Consigliere drives: ticks, Capo hits in between, vetting, old jobs, escalation; `borgata_claude` sets the Capo floor to Claude), and `borgata_fallback` (the deterministic Consigliere). Every run gets a clone at the case's `before` commit with its `origin` removed, its own Borgata instance under `~/.borgata/bench/<run>/`, and the `bench` front that only records PRs — a replay can never push. Scores: outcome, vetting, convention match (Jaccard of files touched vs the real change), interventions (sit-downs), hits, escalations, wall time, tokens, Claude spend. Report: `bench/reports/<date>.md`. The Paperclip baseline is not run (not installed).
+**Why:** §18; measuring whether the Consigliere, vetting and old jobs pay off against plain Claude Code.
+**Undo:** `src/borgata/bench/`.
+
+### D-021 · 2026-09-25 · Secrets caught in agent writing raise the Omertà P1
+**Decision:** `borgata/omerta_watch.py` scans text the agents write — Capo contracts, job text, PR text, sit-downs, kick-ups, dossier pages and facts, Underboss orders, Morning Word, P1 wording. A finding refuses the write **and** writes a ledger `omerta_finding` (rule ids only, never the value), which the engine's P1 rules send as an immediate P1 (§8.6: "secret detected in a diff, contract, dossier or kick-up"). An unusable scanner refuses without a P1 (fail closed). Don's own Books uploads and wiki edits are refused on the page but raise no P1 (he's looking at the refusal already).
+**Why:** before this, only secrets in a Capo's diff reached the P1 rule.
+**Undo:** `src/borgata/omerta_watch.py`.
+### D-022 · 2026-09-25 · Hybrid dossier search (built by a parallel agent, reviewed)
+**Decision:** dossier pages are embedded with the local `nomic-embed-text` (shared `borgata/embeddings.py`, also used by old jobs) into `dossier_vectors` (migration 005, float32 BLOBs keyed by namespace, page, model and the page's content sha). Embedding is a catch-up step after each index update (missing or stale vectors only, batches of 32, never raises, after the write transaction commits), so failures retry at the next muster and unchanged pages are never re-embedded. Search with an embedder = 0.6 × normalised BM25 + 0.4 × cosine over the top-50 lexical ∪ top-50 semantic candidates of that namespace only, results under 0.2 dropped; any embedder failure falls back to plain BM25. The same `[old_jobs] semantic` switch controls it. Known limit: FTS5's BM25 uses table-wide statistics, so another namespace's pages can nudge scores (never results) — old jobs computes BM25 per racket; the dossier could follow later.
+**Why:** §7.4 hybrid search; paraphrases ("signin" → the auth page) that BM25 alone misses.
+**Undo:** `src/borgata/dossier/vectors.py`, `[old_jobs] semantic = false`.
+
+### D-023 · 2026-09-26 · `borgata stop` / `borgata start` pause and resume the whole family
+**Decision:** `borgata stop` sets family `stopped` (the Lookout treats a quiet engine as expected, the engine's tick does nothing), remembers the lay-low state and lies low, stops running Capo hits the lay-low way (job back to `ready`, no attempt counted), ends agent ticks (their LangGraph checkpoints survive), then shuts the engine, Lookout and Books down — via launchd if `borgata launchd install` was run, else via pid files in `data/run/`. Ollama is never touched. `borgata start` restores the previous lay-low state, clears `stopped` and starts the daemons; the engine's first tick reconciles anything left over. A Capo whose previous hit on the job was cut short by a pause (not a failure) continues that Claude Code session on the same turf (`--resume`, a "you were interrupted" prompt); the session id is taken from the stream's init event, so even a killed hit has one. `borgata status` shows the daemons and the family state.
+**Why:** Don wants one command to free the laptop and one to resume where it left off.
+**Undo:** `src/borgata/daemons.py`, `control.stand_down/stand_up`.

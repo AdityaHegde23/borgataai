@@ -129,7 +129,13 @@ def test_llm_checker_catches_direct_and_transitive_imports(tmp_path: Path) -> No
     assert "clean.py" not in joined
 
 
+# The Wire's sender is a library the engine and Lookout use (§4); its channels are plugins.
+PLUGIN_EXEMPT = ("borgata.wire.sender",)
+
+
 def _in_plugin_package(name: str) -> bool:
+    if any(name == e or name.startswith(e + ".") for e in PLUGIN_EXEMPT):
+        return False
     return any(name == p or name.startswith(p + ".") for p in PLUGIN_PACKAGES)
 
 
@@ -153,3 +159,19 @@ def test_direction_checker_sees_absolute_and_relative_plugin_imports(tmp_path: P
     names = imports_of(bad, tmp_path)
     assert any(_in_plugin_package(n) and n.startswith("borgata.crews") for n in names)
     assert any(_in_plugin_package(n) and n.startswith("borgata.fronts") for n in names)
+
+
+def test_cli_startup_does_not_load_llm_libraries() -> None:
+    """`borgata underboss run` goes through the CLI; importing it must not pull LangChain."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, borgata.cli\n"
+        "bad = [m for m in sys.modules if m.split('.')[0] in "
+        "('langchain', 'langchain_core', 'langgraph', 'ollama', 'anthropic', "
+        "'langchain_ollama', 'langchain_anthropic')]\n"
+        "print(','.join(bad))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == ""
