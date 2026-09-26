@@ -1,0 +1,258 @@
+"""Read-side views for the Books pages. Plain SQL over the family's SQLite, no writes."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from borgata.books import state
+from borgata.clock import now_iso
+from borgata.db import jobs as jobs_repo
+from borgata.db import rackets as rackets_repo
+from borgata.db.hits import Hit
+from borgata.models import Job, Racket
+
+IN_PROGRESS = ("in_progress", "vetting", "in_review")
+UPCOMING = ("backlog", "ready")
+CLOSED = ("done", "cancelled")  # everything else counts as an open job
+STALE_AFTER = timedelta(hours=24)
+RECENT_HITS = 20
+
+
+@dataclass(frozen=True)
+class BoardRow:
+    """One racket on the home board: its flags, three columns and badges (§13)."""
+
+    racket: Racket
+    done_today: list[Job]
+    in_progress: list[Job]
+    upcoming: list[Job]
+    sitdowns_open: int
+    blocked: int
+    stale: bool
+    running_hits: int
+
+
+@dataclass(frozen=True)
+class FamilyView:
+    lying_low: bool
+    bank_open: bool
+    claude_spend_today: float
+    morning_word: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Sitdown:
+    id: str
+    job_id: str | None
+    question: str
+    context: str | None
+    options: list[str]
+    urgency: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class HitView:
+    hit: Hit
+    racket_name: str | None
+    job_title: str | None
+    branch: str | None
+    pr_url: str | None
+    duration_s: float | None
+
+    @property
+    def structured(self) -> dict[str, Any]:
+        s = (self.hit.result or {}).get("structured")
+        return s if isinstance(s, dict) else {}
+
+
+@dataclass(frozen=True)
+class LedgerRow:
+    id: int
+    ts: str
+    actor: str
+    job_id: str | None
+    action: str
+    detail: str | None
+
+
+def today_utc() -> str:
+    """Today's date (UTC) as YYYY-MM-DD, the prefix of every timestamp stored today."""
+    return now_iso()[:10]
+
+
+def parse_ts(ts: str) -> datetime:
+    return datetime.fromisoformat(ts)
+
+
+def family_view(conn: sqlite3.Connection) -> FamilyView:
+    word = state.get_json(conn, state.MORNING_WORD)
+    spend = conn.execute(
+        "SELECT COALESCE(SUM(cost_usd), 0) FROM hits WHERE crew = 'claude' AND ended_at >= ?",
+        (today_utc(),),
+    ).fetchone()[0]
+    return FamilyView(
+        lying_low=state.lying_low(conn),
+        bank_open=state.bank_open(conn),
+        claude_spend_today=float(spend),
+        morning_word=word if isinstance(word, dict) and word.get("text") else None,
+    )
+
+
+def board(conn: sqlite3.Connection) -> list[BoardRow]:
+    """Every racket, archived ones last."""
+    rackets = rackets_repo.list_all(conn)
+    rackets.sort(key=lambda r: r.status == "archived")
+    return [_board_row(conn, r) for r in rackets]
+
+
+def _board_row(conn: sqlite3.Connection, racket: Racket) -> BoardRow:
+    jobs = jobs_repo.list_for_racket(conn, racket.id)
+    today = today_utc()
+    done_today = [
+        Job.from_row(r)
+        for r in conn.execute(
+            "SELECT * FROM jobs WHERE racket_id = ? AND status = 'done' AND done_at >= ? "
+            "ORDER BY done_at DESC",
+            (racket.id, today),
+        )
+    ]
+    return BoardRow(
+        racket=racket,
+        done_today=done_today,
+        in_progress=[j for j in jobs if j.status in IN_PROGRESS],
+        upcoming=[j for j in jobs if j.status in UPCOMING],
+        sitdowns_open=_count(
+            conn, "SELECT COUNT(*) FROM sitdowns WHERE racket_id = ? AND status = 'open'", racket.id
+        ),
+        blocked=sum(1 for j in jobs if j.status == "blocked"),
+        stale=is_stale(conn, racket.id),
+        running_hits=_count(
+            conn, "SELECT COUNT(*) FROM hits WHERE racket_id = ? AND status = 'running'", racket.id
+        ),
+    )
+
+
+def is_stale(conn: sqlite3.Connection, racket_id: str, now: datetime | None = None) -> bool:
+    """Open jobs and no progress for 24 h (§9). With no progress yet, the oldest open job counts."""
+    placeholders = ", ".join("?" for _ in CLOSED)
+    oldest_open = conn.execute(
+        f"SELECT MIN(created_at) FROM jobs WHERE racket_id = ? AND status NOT IN ({placeholders})",
+        (racket_id, *CLOSED),
+    ).fetchone()[0]
+    if oldest_open is None:
+        return False
+    last = conn.execute(
+        "SELECT last_progress_at FROM rackets WHERE id = ?", (racket_id,)
+    ).fetchone()[0]
+    cutoff = (now or parse_ts(now_iso())) - STALE_AFTER
+    return parse_ts(last or oldest_open) < cutoff
+
+
+def racket_meta(conn: sqlite3.Connection, racket_id: str) -> dict[str, str | None]:
+    """Timestamps the Racket model doesn't carry."""
+    row = conn.execute(
+        "SELECT last_progress_at, created_at, updated_at FROM rackets WHERE id = ?", (racket_id,)
+    ).fetchone()
+    return dict(row) if row else {}
+
+
+def open_sitdowns(conn: sqlite3.Connection, racket_id: str) -> list[Sitdown]:
+    rows = conn.execute(
+        "SELECT * FROM sitdowns WHERE racket_id = ? AND status = 'open' ORDER BY created_at",
+        (racket_id,),
+    ).fetchall()
+    return [
+        Sitdown(
+            id=r["id"],
+            job_id=r["job_id"],
+            question=r["question"],
+            context=r["context"],
+            options=_options(r["options"]),
+            urgency=r["urgency"],
+            created_at=r["created_at"],
+        )
+        for r in rows
+    ]
+
+
+def _options(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+_HIT_SELECT = """
+SELECT hits.*, rackets.name AS racket_name, jobs.title AS job_title,
+       jobs.branch AS job_branch, jobs.pr_url AS job_pr_url
+FROM hits
+LEFT JOIN rackets ON rackets.id = hits.racket_id
+LEFT JOIN jobs ON jobs.id = hits.job_id
+"""
+
+
+def recent_hits(conn: sqlite3.Connection, racket_id: str) -> list[HitView]:
+    rows = conn.execute(
+        _HIT_SELECT + "WHERE hits.racket_id = ? ORDER BY hits.rowid DESC LIMIT ?",
+        (racket_id, RECENT_HITS),
+    ).fetchall()
+    return [_hit_view(r) for r in rows]
+
+
+def live_hits(conn: sqlite3.Connection) -> list[HitView]:
+    """Running and queued hits across every racket, running first."""
+    rows = conn.execute(
+        _HIT_SELECT + "WHERE hits.status IN ('running', 'queued') "
+        "ORDER BY hits.status = 'queued', hits.rowid"
+    ).fetchall()
+    return [_hit_view(r) for r in rows]
+
+
+def _hit_view(row: sqlite3.Row) -> HitView:
+    hit = Hit.from_row(row)
+    duration = None
+    if hit.started_at and hit.ended_at:
+        duration = (parse_ts(hit.ended_at) - parse_ts(hit.started_at)).total_seconds()
+    return HitView(
+        hit=hit,
+        racket_name=row["racket_name"],
+        job_title=row["job_title"],
+        branch=row["job_branch"],
+        pr_url=row["job_pr_url"],
+        duration_s=duration,
+    )
+
+
+def tick_log(
+    conn: sqlite3.Connection, racket_id: str, *, page: int, page_size: int
+) -> tuple[list[LedgerRow], int]:
+    """The Consigliere's ledger rows for one racket, newest first, and the total count."""
+    actor = f"consigliere:{racket_id}"
+    total = _count(conn, "SELECT COUNT(*) FROM ledger WHERE actor = ?", actor)
+    rows = conn.execute(
+        "SELECT id, ts, actor, job_id, action, detail FROM ledger WHERE actor = ? "
+        "ORDER BY id DESC LIMIT ? OFFSET ?",
+        (actor, page_size, max(page, 0) * page_size),
+    ).fetchall()
+    return [LedgerRow(**dict(r)) for r in rows], total
+
+
+def lint_findings(conn: sqlite3.Connection, racket_id: str) -> list[Any] | None:
+    value = state.get_json(conn, state.lint_key(racket_id))
+    return value if isinstance(value, list) else None
+
+
+def max_ledger_id(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM ledger").fetchone()[0])
+
+
+def _count(conn: sqlite3.Connection, sql: str, *params: object) -> int:
+    return int(conn.execute(sql, params).fetchone()[0])

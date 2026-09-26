@@ -19,6 +19,7 @@ MAX_JOBS = 30
 
 def brief(ctx: TickContext) -> str:
     r = ctx.racket
+    ctx.dossier.sync()  # pick up Don's hand edits and uploads before anything reads the wiki
     lines = [
         f"Racket: {r.name} ({r.id}) · priority {r.priority} · trade {r.trade} · "
         f"Capo crew {r.crew}{' · deadline ' + r.deadline if r.deadline else ''}",

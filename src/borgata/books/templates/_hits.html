@@ -1,0 +1,28 @@
+<section class="panel" id="hits"
+         hx-get="/fragments/hits" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  {% if hits %}
+  <table class="dense">
+    <thead><tr><th>Hit</th><th>Racket</th><th>Role</th><th>Job</th><th>Crew</th><th>Model</th><th>Status</th><th>Started</th><th></th></tr></thead>
+    <tbody>
+      {% for h in hits %}
+      <tr>
+        <td class="mono small">{{ h.hit.id }}</td>
+        <td>{% if h.hit.racket_id %}<a href="/r/{{ h.hit.racket_id }}">{{ h.racket_name or h.hit.racket_id }}</a>{% else %}<span class="muted">family</span>{% endif %}</td>
+        <td>{{ h.hit.role }}</td>
+        <td>{{ h.job_title or "–" }}</td>
+        <td>{{ h.hit.crew or "–" }}</td>
+        <td class="small">{{ h.hit.model }}</td>
+        <td><span class="status h-{{ h.hit.status }}">{{ h.hit.status }}</span></td>
+        <td class="small">{{ h.hit.started_at | ts }}</td>
+        <td>
+          <form method="post" action="/hits/{{ h.hit.id }}/kill"
+                onsubmit="return confirm('Kill this hit?')">
+            <button class="danger">Kill</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">Nothing running or queued.</p>{% endif %}
+</section>

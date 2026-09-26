@@ -1,0 +1,91 @@
+"""Shared plumbing for the Books routes: settings, per-request DB, templates, redirects."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from borgata.config import Settings
+from borgata.db.connection import connect
+
+HERE = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=HERE / "templates")
+
+
+def settings_of(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+@contextmanager
+def db(request: Request) -> Iterator[sqlite3.Connection]:
+    """A fresh connection for this request, closed afterwards (same thread throughout)."""
+    conn = connect(settings_of(request).db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def render(
+    request: Request, name: str, context: dict[str, Any], *, status_code: int = 200
+) -> HTMLResponse:
+    return templates.TemplateResponse(request, name, context, status_code=status_code)
+
+
+def back(url: str) -> RedirectResponse:
+    """POST-redirect-GET."""
+    return RedirectResponse(url, status_code=303)
+
+
+def editor_link(settings: Settings, path: Path | str) -> str:
+    return settings.books.editor_url.replace("{path}", quote(str(path)))
+
+
+# --- template filters -------------------------------------------------------------------
+
+
+def fmt_ts(value: str | None) -> str:
+    """2026-09-24T07:00:00.000Z -> 2026-09-24 07:00 (UTC)."""
+    return value[:16].replace("T", " ") if value else "–"
+
+
+def fmt_duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "–"
+    s = int(seconds)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m {s % 60:02d}s"
+    return f"{s // 3600}h {s % 3600 // 60:02d}m"
+
+
+def fmt_usd(value: float | None) -> str:
+    return "–" if value is None else f"${value:.2f}"
+
+
+def fmt_bytes(value: int) -> str:
+    size = float(value)
+    for unit in ("B", "KB", "MB"):
+        if size < 1024 or unit == "MB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} MB"
+
+
+def web_url(value: str | None) -> str:
+    """Only http(s) links reach an href; anything else (e.g. javascript:) becomes '#'."""
+    return value if value and urlsplit(value).scheme in ("http", "https") else "#"
+
+
+templates.env.filters.update(
+    ts=fmt_ts, duration=fmt_duration, usd=fmt_usd, bytes=fmt_bytes, web_url=web_url
+)

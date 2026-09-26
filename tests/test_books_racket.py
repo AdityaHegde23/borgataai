@@ -1,0 +1,214 @@
+"""The Books racket page: flags, pause, jobs, sit-downs, hits, tick log, lint (§13, §8.4)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from borgata.config import Settings
+from borgata.db import ledger
+from tests.books_support import Books, add_hit, add_job, add_sitdown, make_books
+from tests.conftest import MakeRepo
+
+FLAGS = {
+    "priority": "P1",
+    "crew": "claude",
+    "consigliere_crew": "local",
+    "deadline": "2026-10-01",
+    "associates": "web_search, db_read ,web_search",
+    "blessed": "on",
+    "allow_escalation": "on",
+}
+
+
+@pytest.fixture
+def books(settings: Settings, make_repo: MakeRepo) -> Books:
+    return make_books(settings, make_repo, "alpha")
+
+
+def test_racket_page(books: Books) -> None:
+    page = books.get("/r/alpha")
+    assert page.status_code == 200
+    assert "alpha" in page.text and "unblessed" in page.text
+    assert str(books.settings.dossiers_root / "alpha") in page.text
+    assert "vscode://file" in page.text
+    assert books.get("/r/ghost").status_code == 404
+
+
+def test_set_flags(books: Books) -> None:
+    res = books.post("/r/alpha/flags", FLAGS)
+    assert res.status_code == 303 and res.headers["location"] == "/r/alpha"
+    row = books.racket()
+    assert (row["priority"], row["crew"], row["consigliere_crew"]) == ("P1", "claude", "local")
+    assert row["blessed"] == 1 and row["allow_escalation"] == 1
+    assert row["deadline"] == "2026-10-01"
+    assert json.loads(row["associates"]) == ["web_search", "db_read"]
+    (payload,) = books.payloads("flag_changed")
+    assert payload == {
+        "fields": ["associates", "blessed", "crew", "deadline", "priority"],
+    }
+    (entry,) = books.ledger("flags_changed")
+    assert entry["actor"] == "don"
+    assert json.loads(entry["detail"])["priority"] == ["P3", "P1"]
+    assert len(books.ledger("racket_blessed")) == 1
+
+    # Same form again: nothing changes, nothing is written.
+    books.post("/r/alpha/flags", FLAGS)
+    assert len(books.whispers("flag_changed")) == 1
+
+    # Unchecked boxes are absent from the form: unbless, no escalation.
+    unchecked = {k: v for k, v in FLAGS.items() if k not in ("blessed", "allow_escalation")}
+    books.post("/r/alpha/flags", unchecked)
+    row = books.racket()
+    assert row["blessed"] == 0 and row["allow_escalation"] == 0
+    assert len(books.ledger("racket_unblessed")) == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"priority": "P9"},
+        {"crew": "gpt"},
+        {"deadline": "next friday"},
+        {"associates": "Bad Name"},
+    ],
+)
+def test_flags_rejected(books: Books, bad: dict[str, str]) -> None:
+    assert books.post("/r/alpha/flags", {**FLAGS, **bad}).status_code == 400
+    assert books.racket()["priority"] == "P3"
+    assert books.whispers("flag_changed") == []
+
+
+def test_archived_racket_refuses_changes(books: Books) -> None:
+    books.conn.execute("UPDATE rackets SET status = 'archived'")
+    res = books.post("/r/alpha/flags", FLAGS)
+    assert res.status_code == 400 and "archived" in res.text
+    assert books.post("/r/alpha/jobs", {"title": "x"}).status_code == 400
+    assert books.racket()["blessed"] == 0
+
+
+def test_pause_and_resume(books: Books) -> None:
+    assert books.post("/r/alpha/pause").status_code == 303
+    assert books.racket()["status"] == "paused"
+    assert books.post("/r/alpha/pause").status_code == 400  # already paused
+    assert "Resume" in books.get("/r/alpha").text
+    books.post("/r/alpha/resume")
+    assert books.racket()["status"] == "active"
+    assert books.payloads("flag_changed") == [
+        {"fields": ["status"], "status": "paused"},
+        {"fields": ["status"], "status": "active"},
+    ]
+    assert len(books.ledger("racket_paused")) == len(books.ledger("racket_resumed")) == 1
+
+
+def test_add_job(books: Books) -> None:
+    form = {"title": " Fix login ", "description": "The form 500s", "priority": "1"}
+    assert books.post("/r/alpha/jobs", {**form, "critical": "on"}).status_code == 303
+    job = books.conn.execute("SELECT * FROM jobs").fetchone()
+    assert (job["title"], job["source"], job["priority"], job["critical"]) == (
+        "Fix login",
+        "don",
+        1,
+        1,
+    )
+    assert job["status"] == "backlog"
+    (w,) = books.whispers("job_added")
+    assert (w["racket_id"], w["job_id"]) == ("alpha", job["id"])
+    assert books.ledger("job_added")[0]["job_id"] == job["id"]
+    assert "Fix login" in books.get("/r/alpha/fragments/live").text
+
+    assert books.post("/r/alpha/jobs", {"title": "  "}).status_code == 400
+    assert books.post("/r/alpha/jobs", {"title": "x", "priority": "9"}).status_code == 400
+    assert books.post("/r/ghost/jobs", {"title": "x"}).status_code == 404
+    assert len(books.whispers("job_added")) == 1
+
+
+def test_answer_sitdown(books: Books) -> None:
+    job = add_job(books.conn, "alpha", "Migrate", "sitdown")
+    add_sitdown(
+        books.conn,
+        "s-1",
+        "alpha",
+        job_id=job,
+        question="Postgres or SQLite?",
+        options=["Postgres", "SQLite"],
+        context="The export needs <joins>.",
+    )
+    page = books.get("/r/alpha").text
+    assert "Postgres or SQLite?" in page and 'data-v="SQLite"' in page
+    assert "The export needs &lt;joins&gt;." in page
+
+    res = books.post("/r/alpha/sitdowns/s-1/answer", {"answer": "SQLite, keep it local"})
+    assert res.status_code == 303
+    row = books.conn.execute("SELECT * FROM sitdowns WHERE id = 's-1'").fetchone()
+    assert (row["status"], row["answer"]) == ("answered", "SQLite, keep it local")
+    assert row["answered_at"]
+    (w,) = books.whispers("sitdown_answered")
+    assert json.loads(w["payload"]) == {"sitdown": "s-1"}
+    assert (w["racket_id"], w["job_id"]) == ("alpha", job)
+    (entry,) = books.ledger("sitdown_answered")
+    assert "SQLite" not in (entry["detail"] or "")  # the answer stays on the racket page
+    assert "Postgres or SQLite?" not in books.get("/r/alpha").text
+
+    again = books.post("/r/alpha/sitdowns/s-1/answer", {"answer": "Postgres"})
+    assert again.status_code == 404
+    add_sitdown(books.conn, "s-2", "alpha")
+    assert books.post("/r/alpha/sitdowns/s-2/answer", {"answer": "  "}).status_code == 400
+    assert books.post("/r/beta/sitdowns/s-2/answer", {"answer": "x"}).status_code == 404
+
+
+def test_recent_hits(books: Books) -> None:
+    job = add_job(
+        books.conn, "alpha", "Export", "in_review", pr_url="https://github.com/x/y/pull/7"
+    )
+    result = {
+        "structured": {"status": "done", "summary": "Added export", "learnings": ["Use UTC"]},
+        "text": "...",
+    }
+    add_hit(
+        books.conn,
+        "h-1",
+        "alpha",
+        "succeeded",
+        job_id=job,
+        result=result,
+        cost_usd=1.5,
+        started_at="2026-09-24T07:00:00.000Z",
+        ended_at="2026-09-24T07:12:03.000Z",
+    )
+    add_job(books.conn, "alpha", "Evil", pr_url="javascript:alert(1)")
+    page = books.get("/r/alpha/fragments/live").text
+    assert "Added export" in page and "Use UTC" in page
+    assert "12m 03s" in page and "$1.50" in page
+    assert 'href="https://github.com/x/y/pull/7"' in page
+    assert "javascript:alert" not in page
+
+
+def test_tick_log_paginates(books: Books) -> None:
+    for i in range(55):
+        ledger.write(books.conn, "consigliere:alpha", f"tool_{i:02d}", racket_id="alpha")
+    ledger.write(books.conn, "consigliere:beta", "other_racket", racket_id="beta")
+    first = books.get("/r/alpha").text
+    assert "tool_54" in first and "tool_05" in first and "tool_04" not in first
+    assert "page 1 of 2" in first and "other_racket" not in first
+    second = books.get("/r/alpha/fragments/live?page=1").text
+    assert "tool_04" in second and "tool_00" in second and "tool_05" not in second
+
+
+def test_lint_findings(books: Books) -> None:
+    assert "Last lint" not in books.get("/r/alpha").text
+    findings = [{"page": "context", "problem": "broken link"}, "orphan: gotchas"]
+    books.conn.execute(
+        "INSERT INTO family (key, value) VALUES ('dossier_lint:alpha', ?)", (json.dumps(findings),)
+    )
+    page = books.get("/r/alpha").text
+    assert "Last lint" in page and "broken link" in page and "orphan: gotchas" in page
+
+
+def test_blessing_from_the_books_creates_the_onboarding_job(books: Books) -> None:
+    books.post("/r/alpha/flags", FLAGS)
+    books.post("/r/alpha/flags", FLAGS)
+    rows = books.conn.execute("SELECT title FROM jobs WHERE racket_id = 'alpha'").fetchall()
+    assert [r["title"] for r in rows if r["title"].startswith("Onboarding")] != []
+    assert len([r for r in rows if r["title"].startswith("Onboarding")]) == 1

@@ -1,0 +1,53 @@
+{% macro card(job) -%}
+  <li class="card{% if job.critical %} critical{% endif %}">
+    <span class="title">{{ job.title }}</span>
+    <span class="meta">
+      <span class="status s-{{ job.status }}">{{ job.status | replace("_", " ") }}</span>
+      <span>p{{ job.priority }}</span>
+      {% if job.crew_used %}<span>{{ job.crew_used }}</span>{% endif %}
+      {% if job.pr_url %}<a href="{{ job.pr_url | web_url }}" rel="noopener" target="_blank">PR</a>{% endif %}
+    </span>
+  </li>
+{%- endmacro %}
+{% macro column(label, jobs) -%}
+  <div class="column">
+    <h4>{{ label }} <span class="count">{{ jobs | length }}</span></h4>
+    <ul class="cards">
+      {% for job in jobs[:6] %}{{ card(job) }}{% endfor %}
+      {% if jobs | length > 6 %}<li class="more muted small">+{{ jobs | length - 6 }} more</li>{% endif %}
+    </ul>
+  </div>
+{%- endmacro %}
+<section id="board" class="board"
+         hx-get="/fragments/board" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  {% if not rows %}
+    <div class="empty">
+      <h3>No rackets yet</h3>
+      <p class="muted">Paste a repo path in <strong>Add racket</strong> above. It is enlisted unblessed;
+        set its flags and bless it on its page when ready.</p>
+    </div>
+  {% endif %}
+  {% for row in rows %}
+    {% set r = row.racket %}
+    <article class="racket-row{% if r.status == 'archived' %} archived{% endif %}">
+      <header>
+        <a class="racket-name" href="/r/{{ r.id }}">{{ r.name }}</a>
+        <span class="pri pri-{{ r.priority }}">{{ r.priority }}</span>
+        <span class="badge st-{{ r.status }}">{{ r.status }}</span>
+        {% if r.blessed %}<span class="badge ok">blessed</span>{% else %}<span class="badge">unblessed</span>{% endif %}
+        <span class="badge">crew {{ r.crew }}</span>
+        {% if r.deadline %}<span class="badge">due {{ r.deadline }}</span>{% endif %}
+        <span class="spacer"></span>
+        {% if row.sitdowns_open %}<a class="badge alert" href="/r/{{ r.id }}#sitdowns">{{ row.sitdowns_open }} sit-down{{ "s" if row.sitdowns_open != 1 }}</a>{% endif %}
+        {% if row.blocked %}<span class="badge warn">{{ row.blocked }} blocked</span>{% endif %}
+        {% if row.stale %}<span class="badge warn">stale</span>{% endif %}
+        {% if row.running_hits %}<span class="badge live">{{ row.running_hits }} running</span>{% endif %}
+      </header>
+      <div class="columns">
+        {{ column("Done today", row.done_today) }}
+        {{ column("In progress", row.in_progress) }}
+        {{ column("Upcoming", row.upcoming) }}
+      </div>
+    </article>
+  {% endfor %}
+</section>
