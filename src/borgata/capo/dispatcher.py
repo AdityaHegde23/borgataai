@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from borgata import bank
+from borgata import bank, gitident
 from borgata.associates.mcp_config import generate, write_mcp_config
 from borgata.associates.registry import AssociateError, load_associates
 from borgata.capo import contract, crew_floor, escalation, turf
@@ -202,13 +202,15 @@ def run_hit(
     try:
         if (reason := kill_requested(hit_dir)) is not None:
             return _finish(conn, settings, racket, job, crew, hit_id, None, *_killed(reason), {})
+        identity = gitident.identity_env(racket)  # a bad identity fails the setup
         t = turf.create(racket, job, settings.turf_root)
         cmd, prompt = _prepare(settings, racket, job, crew, t, hit_dir)
     except Exception as exc:
         _finish(conn, settings, racket, job, crew, hit_id, t, "failed", f"setup: {exc}", {})
         raise DispatchError(f"could not set up the hit: {exc}") from exc
 
-    status, reason, raw = _launch(conn, settings, racket, hit_id, cmd, prompt, t, crew, env_source)
+    env = {**crew.build_env(env_source), **identity}  # identity on top, never inherited
+    status, reason, raw = _launch(conn, settings, racket, hit_id, cmd, prompt, t, env)
     _drop_snapshot(hit_dir)
     (hit_dir / "mcp.json").unlink(missing_ok=True)  # may hold resolved associate secrets
     return _finish(conn, settings, racket, job, crew, hit_id, t, status, reason, raw)
@@ -226,8 +228,7 @@ def finish_lost(
     assert job is not None and racket is not None
     t = None
     if hit.turf_path and Path(hit.turf_path, ".git").exists():
-        base = str(racket.settings.get("git", {}).get("base_branch", "main"))
-        t = turf.Turf(Path(hit.turf_path), turf.branch_for(racket, job), base)
+        t = turf.for_job(racket, job, Path(hit.turf_path))
     raw = parse_stream(hit_dir_for(settings, hit_id) / OUTPUT)
     crew = crew_for(settings, registry, hit.crew)
     _drop_snapshot(hit_dir_for(settings, hit_id))
@@ -386,8 +387,7 @@ def _launch(
     cmd: list[str],
     prompt: str,
     t: turf.Turf,
-    crew: Crew,
-    env_source: Mapping[str, str] | None,
+    env: dict[str, str],
 ) -> tuple[str, str, dict[str, Any]]:
     hit_dir = hit_dir_for(settings, hit_id)
     out_path, err_path = hit_dir / OUTPUT, hit_dir / "stderr.log"
@@ -397,7 +397,7 @@ def _launch(
         proc = subprocess.Popen(
             cmd,
             cwd=t.path,
-            env=crew.build_env(env_source),
+            env=env,
             stdin=subprocess.PIPE,
             stdout=out,
             stderr=err,

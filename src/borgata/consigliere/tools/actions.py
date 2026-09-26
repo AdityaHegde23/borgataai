@@ -13,9 +13,10 @@ from typing import Any, Literal, cast
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
+from borgata import gitident, tickets
 from borgata.capo import turf as turf_mod
 from borgata.capo.dispatcher import DispatchError, enqueue_capo, set_brief
-from borgata.consigliere import guards, oldjobs
+from borgata.consigliere import guards, oldjobs, review
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.review import latest_vetting
 from borgata.consigliere.tools.base import (
@@ -30,7 +31,7 @@ from borgata.db import kickups, ledger, whispers
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.tx import transaction
 from borgata.models import CrewName
-from borgata.plugins.protocols import Front
+from borgata.plugins.protocols import Front, PrUpdater
 
 # ------------------------------------------------------------------ send_capo / retry
 
@@ -146,36 +147,42 @@ class OpenPr(BaseModel):
 
 
 def open_pr(ctx: TickContext, a: OpenPr) -> str:
-    """Push the job branch and open a PR — only if vetting passed on the branch's HEAD."""
+    """Push the job branch and open a PR — only if vetting passed on the branch's HEAD.
+
+    With an `origin`, the branch is first rebased onto a fresh `origin/<base>` if it fell
+    behind, and vetting runs again on the new HEAD (D-026). A job whose PR is still open
+    (changes were requested) pushes to that PR instead of opening another (D-027).
+    """
     job = guards.own_job(ctx, a.job_id)
     if job.status != "vetting":
         raise guards.GuardError(f"job is {job.status}; a PR needs a finished, vetted hit")
-    vetting = latest_vetting(ctx, job.id)
-    if not vetting or not vetting.get("passed"):
-        raise guards.GuardError("vetting has not passed for this job; retry or mark_blocked")
     hit = ctx.conn.execute(
-        "SELECT turf_path FROM hits WHERE job_id = ? AND role = 'capo' AND status = 'succeeded' "
-        "ORDER BY ended_at DESC LIMIT 1",
+        "SELECT id, turf_path FROM hits WHERE job_id = ? AND role = 'capo' "
+        "AND status = 'succeeded' ORDER BY ended_at DESC LIMIT 1",
         (job.id,),
     ).fetchone()
     if hit is None or not hit["turf_path"]:
         raise guards.GuardError("no finished hit with a turf for this job")
-    base = str(ctx.racket.settings.get("git", {}).get("base_branch", "main"))
-    branch = turf_mod.branch_for(ctx.racket, job)
-    t = turf_mod.Turf(Path(hit["turf_path"]), branch, base)
-    head = turf_mod.head_sha(t)
-    if vetting.get("head_sha") != head:
-        raise guards.GuardError("the branch moved since vetting; vetting must pass on HEAD")
+    t = turf_mod.for_job(ctx.racket, job, Path(hit["turf_path"]))
+    _vetted_on_head(ctx, job.id, t)
     prefix = str(ctx.racket.settings.get("git", {}).get("branch_prefix", "agent/"))
-    if not branch.startswith(prefix) or branch == base:
+    if not t.branch.startswith(prefix) or t.branch == t.base:
         raise guards.GuardError("job branches must use the racket's agent prefix")
+    title = tickets.pr_title(job.ticket, a.title)
+    guards.clean_text(ctx, title + "\n" + a.body, "PR text", 8200)
+    if _freshen(ctx, job.id, hit["id"], t):
+        _vetted_on_head(ctx, job.id, t)  # the same guard, on the rebased HEAD
     guards.sitdown_cleared(ctx, job, turf_mod.diff_paths(t))
-    guards.clean_text(ctx, a.title + "\n" + a.body, "PR text", 8200)
     front = cast(Front, ctx.registry.get("fronts", ctx.racket.front))
+    existing = _open_pr_url(front, job.pr_url)
     try:
-        url = front.open_pr(t.path, branch, base, a.title, a.body)
+        if existing and isinstance(front, PrUpdater):
+            url = front.update_pr(t.path, t.branch, t.base, existing)
+        else:
+            url = front.open_pr(t.path, t.branch, t.base, title, a.body)
     except Exception as exc:
         raise guards.GuardError(f"the front couldn't open the PR: {exc}") from exc
+    action = "pr_updated" if existing and url == existing else "pr_opened"
     with transaction(ctx.conn):
         ctx.conn.execute(
             "UPDATE jobs SET status = 'in_review', pr_url = ?, updated_at = strftime("
@@ -185,12 +192,73 @@ def open_pr(ctx: TickContext, a: OpenPr) -> str:
         ledger.write(
             ctx.conn,
             ctx.actor,
-            "pr_opened",
+            action,
             racket_id=ctx.racket.id,
             job_id=job.id,
-            detail={"url": url, "branch": branch},
+            detail={"url": url, "branch": t.branch},
         )
-    return f"opened {url}"
+    return f"{'updated' if action == 'pr_updated' else 'opened'} {url}"
+
+
+def _vetted_on_head(ctx: TickContext, job_id: str, t: turf_mod.Turf) -> None:
+    vetting = latest_vetting(ctx, job_id)
+    if not vetting or not vetting.get("passed"):
+        raise guards.GuardError("vetting has not passed for this job; retry or mark_blocked")
+    if vetting.get("head_sha") != turf_mod.head_sha(t):
+        raise guards.GuardError("the branch moved since vetting; vetting must pass on HEAD")
+
+
+def _freshen(ctx: TickContext, job_id: str, hit_id: str, t: turf_mod.Turf) -> bool:
+    """Fetch the base and rebase the job branch onto it if it's behind; vet the result.
+
+    True if the branch was rebased (and passed vetting again). Repos without an `origin`
+    are left alone. A conflict aborts the rebase and refuses the PR."""
+    repo = ctx.racket.racket_path
+    if not turf_mod.has_origin(repo):
+        return False
+    turf_mod.fetch_base(repo, t.base)  # a failed fetch is logged; we use what we have
+    if t.diff_base == t.base or not turf_mod.behind(t):
+        return False
+    try:
+        identity = gitident.identity_env(ctx.racket)
+    except gitident.IdentityError as exc:
+        raise guards.GuardError(str(exc)) from exc
+    before = turf_mod.head_sha(t)
+    result = turf_mod.rebase(t, identity)
+    with transaction(ctx.conn):
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "branch_rebased" if result.ok else "rebase_conflict",
+            racket_id=ctx.racket.id,
+            job_id=job_id,
+            detail={"onto": t.diff_base, "from": before, "conflicts": result.conflicts[:50]},
+        )
+    if not result.ok:
+        files = ", ".join(result.conflicts[:20]) or "(see the rebase output)"
+        raise guards.GuardError(
+            f"{t.branch} is behind {t.diff_base} and rebasing it conflicts in: {files}. "
+            "The rebase was aborted. Retry the job with this as feedback: rebase onto "
+            f"{t.diff_base}, resolve the conflicts in those files, and commit."
+        )
+    report = review.vet(ctx, hit_id, job_id, t)
+    if not report.passed:
+        raise guards.GuardError(
+            f"after rebasing onto {t.diff_base}, vetting failed: {report.summary()[:1500]}. "
+            "Retry with this as feedback."
+        )
+    return True
+
+
+def _open_pr_url(front: Front, pr_url: str | None) -> str | None:
+    """The job's PR URL if that PR is still open (changes requested), else None."""
+    if not pr_url:
+        return None
+    try:
+        state = front.pr_state(pr_url)
+    except Exception as exc:
+        raise guards.GuardError(f"couldn't check the job's existing PR {pr_url}: {exc}") from exc
+    return pr_url if state.state in ("open", "changes_requested") else None
 
 
 class MarkBlocked(BaseModel):

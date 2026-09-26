@@ -86,6 +86,7 @@ class Job:
     branch: str | None = None
     pr_url: str | None = None
     created_at: str = ""
+    ticket: str | None = None  # an outside reference, e.g. PROJ-123 or #45 (D-028)
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Job:
@@ -103,4 +104,5 @@ class Job:
             branch=row["branch"],
             pr_url=row["pr_url"],
             created_at=row["created_at"],
+            ticket=row["ticket"] if "ticket" in row.keys() else None,  # noqa: SIM118 (Row)
         )

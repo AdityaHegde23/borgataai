@@ -27,6 +27,8 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in list(os.environ):
         if key.startswith("BORGATA_"):
             monkeypatch.delenv(key)
+    # Git may only use local transports in tests: a stray fetch of an https remote fails fast.
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
 
 
 @pytest.fixture(autouse=True)
@@ -176,6 +178,11 @@ def family(
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
     racket = enlist(db, survey(repo), get_registry(), settings.dossiers_root)
+    # A local bare repo stands in for the host, so fresh-base fetches (D-026) stay offline.
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "set-url", "origin", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "main"], check=True)
     (racket.dossier_path / "wiki" / "context.md").write_text("business context\n")
     rackets_repo.set_blessed(db, "demo", True)
     return Family(db, settings, repo, home)

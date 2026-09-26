@@ -6,6 +6,7 @@ import sqlite3
 import uuid
 from typing import Literal
 
+from borgata import tickets
 from borgata.clock import now_iso
 from borgata.models import Job, JobStatus
 
@@ -26,14 +27,17 @@ def create(
     priority: int = 3,
     critical: bool = False,
     parent_id: str | None = None,
+    ticket: str | None = None,
 ) -> Job:
+    """`ticket` is validated here (tickets.TicketError), whoever the caller is."""
+    ticket = tickets.clean(ticket)
     now = now_iso()
     job_id = new_id()
     conn.execute(
         """
         INSERT INTO jobs (id, racket_id, parent_id, title, description, source, priority,
-                          critical, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          critical, ticket, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             job_id,
@@ -44,6 +48,7 @@ def create(
             source,
             priority,
             int(critical),
+            ticket,
             now,
             now,
         ),
@@ -55,6 +60,14 @@ def create(
 
 def get(conn: sqlite3.Connection, job_id: str) -> Job | None:
     row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return Job.from_row(row) if row else None
+
+
+def with_ticket(conn: sqlite3.Connection, racket_id: str, ticket: str) -> Job | None:
+    row = conn.execute(
+        "SELECT * FROM jobs WHERE racket_id = ? AND ticket = ? ORDER BY created_at LIMIT 1",
+        (racket_id, ticket),
+    ).fetchone()
     return Job.from_row(row) if row else None
 
 

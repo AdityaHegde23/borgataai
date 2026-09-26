@@ -19,6 +19,7 @@ from borgata.db import jobs as jobs_repo
 from borgata.db import kickups, ledger
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.tx import transaction
+from borgata.vetting.report import VettingReport
 from borgata.vetting.runner import run_vetting
 
 
@@ -50,34 +51,43 @@ def review_hit(ctx: TickContext, hit_id: str) -> dict[str, Any]:
     if hit.status != "succeeded" or not hit.turf_path or not Path(hit.turf_path, ".git").exists():
         _after_failure(ctx, job.id, out)
         return out
-    base = str(ctx.racket.settings.get("git", {}).get("base_branch", "main"))
-    branch = turf_mod.branch_for(ctx.racket, job)
-    t = turf_mod.Turf(Path(hit.turf_path), branch, base)
+    t = turf_mod.for_job(ctx.racket, job, Path(hit.turf_path))
+    report = vet(ctx, hit.id, job.id, t)
+    out["vetting"] = {"passed": report.passed, "summary": report.summary()}
+    out["diff_paths"] = turf_mod.diff_paths(t)
+    if not report.passed:
+        _after_failure(ctx, job.id, out)
+    return out
+
+
+def vet(ctx: TickContext, hit_id: str, job_id: str, t: turf_mod.Turf) -> VettingReport:
+    """Run vetting on the turf's HEAD and record it on the hit (what `open_pr` checks),
+    in the ledger, and on the job (`failed` if it didn't pass)."""
     report = run_vetting(
         ctx.racket,
         t.path,
-        base=base,
-        branch=branch,
-        allowed_paths=allowed_paths_for(ctx.settings, hit.id),
+        base=t.diff_base,
+        branch=t.branch,
+        allowed_paths=allowed_paths_for(ctx.settings, hit_id),
         registry=ctx.registry,
         settings=ctx.settings.vetting,
     )
-    out["vetting"] = {"passed": report.passed, "summary": report.summary()}
-    out["diff_paths"] = turf_mod.diff_paths(t)
+    hit = hits_repo.get(ctx.conn, hit_id)
+    result = dict(hit.result or {}) if hit else {}
     with transaction(ctx.conn):
         result["vetting"] = {**report.as_detail(), "summary": report.summary()}
         ctx.conn.execute(
-            "UPDATE hits SET result = ? WHERE id = ?", (json.dumps(result, sort_keys=True), hit.id)
+            "UPDATE hits SET result = ? WHERE id = ?", (json.dumps(result, sort_keys=True), hit_id)
         )
         if not report.passed:
-            jobs_repo.set_status(ctx.conn, job.id, "failed")
+            jobs_repo.set_status(ctx.conn, job_id, "failed")
         ledger.write(
             ctx.conn,
             ctx.actor,
             "vetting_report",
             racket_id=ctx.racket.id,
-            job_id=job.id,
-            detail={"hit": hit.id, **report.as_detail()},
+            job_id=job_id,
+            detail={"hit": hit_id, **report.as_detail()},
         )
         if not report.passed and any(s.name == "omerta" and not s.passed for s in report.steps):
             ledger.write(
@@ -85,12 +95,10 @@ def review_hit(ctx: TickContext, hit_id: str) -> dict[str, Any]:
                 ctx.actor,
                 "omerta_finding",
                 racket_id=ctx.racket.id,
-                job_id=job.id,
-                detail={"hit": hit.id, "where": "diff"},
+                job_id=job_id,
+                detail={"hit": hit_id, "where": "diff"},
             )
-    if not report.passed:
-        _after_failure(ctx, job.id, out)
-    return out
+    return report
 
 
 def _after_failure(ctx: TickContext, job_id: str, out: dict[str, Any]) -> None:

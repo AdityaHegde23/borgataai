@@ -42,11 +42,22 @@ def run(args: list[str], cwd: Path, env_: dict[str, str], timeout: int = 120) ->
 
 
 def push_branch(repo: Path, branch: str, base: str, env_: dict[str, str]) -> None:
-    """Push the job branch to origin by explicit refspec. Never the base branch."""
+    """Push the job branch to origin by explicit refspec. Never the base branch.
+
+    `--force-with-lease`: a job branch rebased onto a fresh base (D-026) replaces what the
+    PR had, but never commits someone else pushed to it since we last saw it."""
     if branch == base or branch in ("main", "master", "develop"):
         raise FrontError(f"refusing to push protected branch {branch!r}")
     run(
-        ["git", "-C", str(repo), "push", "origin", f"refs/heads/{branch}:refs/heads/{branch}"],
+        [
+            "git",
+            "-C",
+            str(repo),
+            "push",
+            f"--force-with-lease=refs/heads/{branch}",
+            "origin",
+            f"refs/heads/{branch}:refs/heads/{branch}",
+        ],
         repo,
         env_,
     )
