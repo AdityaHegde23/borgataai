@@ -361,3 +361,12 @@ def test_a_secret_in_agent_writing_raises_an_omerta_p1(family: Family) -> None:
     assert len(rows) == 2 and all(FAKE_KEY not in r["detail"] for r in rows)
     _tick_twice(family)
     assert any("Omert" in m or "secret" in m.lower() for m in FakeChannel.sent)
+
+
+def test_morning_word_leads_with_the_review_queue(family: Family) -> None:
+    from borgata.underboss.agent.morning_word import template
+
+    job = family.job()
+    family.db.execute("UPDATE jobs SET status='in_review' WHERE id=?", (job.id,))
+    text = template(family.db)
+    assert "Waiting for your review: 1" in text.splitlines()[2]

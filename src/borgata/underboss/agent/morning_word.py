@@ -16,6 +16,15 @@ def template(conn: sqlite3.Connection, now: datetime | None = None) -> str:
     now = now or datetime.now(UTC)
     since = (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
     lines = [f"Morning Word — {now.date().isoformat()}", ""]
+    waiting = conn.execute(
+        "SELECT r.name, COUNT(*) AS n FROM jobs j JOIN rackets r ON r.id = j.racket_id "
+        "WHERE j.status = 'in_review' GROUP BY r.id ORDER BY r.priority"
+    ).fetchall()
+    if waiting:
+        total = sum(w["n"] for w in waiting)
+        lines.append(f"Waiting for your review: {total} "
+                     f"({', '.join(f'{w[0]} {w[1]}' for w in waiting)})")
+        lines.append("")
     for r in rackets_repo.list_all(conn):
         if r.status == "archived" or not r.blessed:
             continue
