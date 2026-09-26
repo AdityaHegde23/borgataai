@@ -22,6 +22,8 @@ log = structlog.get_logger(__name__)
 BUILTINS: dict[PluginKind, dict[str, str]] = {
     "trades": {
         "generic": "borgata.trades.generic:GenericTrade",
+        "python": "borgata.trades.python:PythonTrade",
+        "web": "borgata.trades.web:WebTrade",
     },
     "crews": {
         "local": "borgata.crews.local_ollama:LocalOllamaCrew",
@@ -32,7 +34,12 @@ BUILTINS: dict[PluginKind, dict[str, str]] = {
         "azure_devops": "borgata.fronts.azure_devops:AzureDevOpsFront",
     },
     "wire_channels": {},
-    "vetting_steps": {},
+    "vetting_steps": {
+        "omerta": "borgata.vetting.omerta:OmertaStep",
+        "scope": "borgata.vetting.scope:ScopeStep",
+        "commit_hygiene": "borgata.vetting.hygiene:CommitHygieneStep",
+        "cmd": "borgata.vetting.cmd:CmdStep",
+    },
 }
 
 

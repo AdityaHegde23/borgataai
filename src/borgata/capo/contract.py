@@ -31,11 +31,13 @@ def render(
     branch: str,
     base: str,
     dossier: Path,
+    description: str | None = None,
     extra: str = "",
 ) -> str:
+    """`description` is the Consigliere's contract body; by default the job's own text."""
     return Template(template.read_text()).substitute(
         title=job.title,
-        description=job.description or "",
+        description=description if description is not None else (job.description or ""),
         racket_name=racket.name,
         racket_id=racket.id,
         job_id=job.id,

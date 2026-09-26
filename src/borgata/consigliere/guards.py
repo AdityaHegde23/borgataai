@@ -1,0 +1,108 @@
+"""Consigliere guards (§8.2.2). Enforced in code inside the tools, never by prompt.
+
+Every check raises GuardError with a message the agent can act on; the tools node returns
+it as the tool result and writes a ledger row.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import PurePosixPath
+
+from borgata.capo import crew_floor
+from borgata.consigliere.context import TickContext
+from borgata.db import jobs as jobs_repo
+from borgata.db import sitdowns as sitdowns_repo
+from borgata.models import CrewName, Job
+from borgata.vetting.omerta import is_clean
+
+MAX_NEW_JOBS_PER_TICK = 5
+MAX_ATTEMPTS = 4
+CONTRACT_CAP = 12_000
+KICKUP_CAP = 500
+QUESTION_CAP = 2_000
+
+
+class GuardError(Exception):
+    pass
+
+
+def own_job(ctx: TickContext, job_id: str) -> Job:
+    """The job must exist and belong to this racket (isolation)."""
+    job = jobs_repo.get(ctx.conn, job_id)
+    if job is None or job.racket_id != ctx.racket.id:
+        raise GuardError(f"no job {job_id!r} in this racket")
+    return job
+
+
+def can_create_job(ctx: TickContext) -> None:
+    if ctx.jobs_created >= MAX_NEW_JOBS_PER_TICK:
+        raise GuardError(f"at most {MAX_NEW_JOBS_PER_TICK} new jobs per tick")
+
+
+def not_critical_change(job: Job) -> None:
+    if job.critical:
+        raise GuardError("this job is marked critical by Don; its priority can't change")
+
+
+def crew_for_hit(ctx: TickContext, job: Job, requested: CrewName) -> tuple[CrewName, CrewName]:
+    """(crew, floor): the request is clamped up to the floor, never below (§10)."""
+    minimum = crew_floor.floor(ctx.racket, job, ctx.trade)
+    return crew_floor.clamp(requested, minimum), minimum
+
+
+def attempts_left(job: Job) -> None:
+    if job.attempts >= MAX_ATTEMPTS:
+        raise GuardError(
+            f"job has had {job.attempts} attempts (cap {MAX_ATTEMPTS}); mark_blocked or ask Don"
+        )
+
+
+def clean_text(text: str, what: str, cap: int) -> str:
+    if len(text) > cap:
+        raise GuardError(f"{what} is too long ({len(text)} chars, cap {cap})")
+    if not is_clean(text):
+        raise GuardError(f"{what} failed the Omertà secret scan (or it couldn't run)")
+    return text
+
+
+def allowed_globs(paths: list[str]) -> list[str]:
+    for p in paths:
+        pp = PurePosixPath(p)
+        if pp.is_absolute() or ".." in pp.parts or p.startswith("~") or not p.strip():
+            raise GuardError(f"allowed path {p!r} must be relative to the repo root")
+    return paths
+
+
+def repo_path(path: str) -> str:
+    """A path inside the racket repo (tree path at the base branch)."""
+    cleaned = path.strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned.removeprefix("./")
+    pp = PurePosixPath(cleaned or ".")
+    if pp.is_absolute() or ".." in pp.parts or path.startswith("~"):
+        raise GuardError("paths must be relative to the racket repo and stay inside it")
+    return str(pp)
+
+
+def sitdown_cleared(ctx: TickContext, job: Job, diff_paths: list[str]) -> None:
+    """Trade sit-down triggers (e.g. schema changes) need Don's answered sit-down first."""
+    reasons = ctx.trade.sitdown_triggers(job, diff_paths)
+    if reasons and not sitdowns_repo.answered_for_job(ctx.conn, job.id):
+        raise GuardError(
+            "this change needs Don's decision before a PR (" + "; ".join(reasons) + "); "
+            "call_sitdown for this job first"
+        )
+
+
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,80}$")
+
+
+def fact_key(key: str) -> str:
+    if not _SLUG.match(key):
+        raise GuardError("fact keys are short lowercase slugs")
+    return key
+
+
+def is_clean_safe(text: str) -> bool:
+    return len(text) <= QUESTION_CAP * 3 and is_clean(text)

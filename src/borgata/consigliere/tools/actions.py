@@ -1,0 +1,334 @@
+"""Action tools: send Capos, retry, open PRs, block, sit-downs, dossier writes, kick-ups.
+
+`send_capo` and `call_sitdown` pause the graph with `interrupt()`. On resume LangGraph
+re-runs the tool, so both record what they started (keyed by the tool call id) and pick it
+back up instead of starting it twice.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from langgraph.types import interrupt
+from pydantic import BaseModel, Field
+
+from borgata.capo import turf as turf_mod
+from borgata.capo.dispatcher import DispatchError, enqueue_capo, set_brief
+from borgata.consigliere import guards
+from borgata.consigliere.context import TickContext
+from borgata.consigliere.review import latest_vetting
+from borgata.consigliere.tools.base import (
+    Tool,
+    as_text,
+    clear_pending,
+    pending,
+    set_pending,
+)
+from borgata.db import jobs as jobs_repo
+from borgata.db import kickups, ledger, whispers
+from borgata.db import sitdowns as sitdowns_repo
+from borgata.db.tx import transaction
+from borgata.models import CrewName
+from borgata.plugins.protocols import Front
+
+# ------------------------------------------------------------------ send_capo / retry
+
+
+class SendCapo(BaseModel):
+    job_id: str
+    contract: str = Field(description="Goal, acceptance criteria, relevant facts, how to verify")
+    crew: Literal["local", "claude"] = Field(
+        "local", description="Requested crew; code may raise it"
+    )
+    allowed_paths: list[str] = Field(default_factory=list, description="Globs the Capo may touch")
+
+
+def send_capo(ctx: TickContext, a: SendCapo) -> str:
+    """Enqueue a Capo hit and pause until it finishes and vetting has run."""
+    p = pending(ctx)
+    if p and p.get("kind") == "capo" and p.get("call") == ctx.current_call_id:
+        hit_id = p["hit"]  # resumed: the hit was already sent
+    else:
+        job = guards.own_job(ctx, a.job_id)
+        guards.attempts_left(job)
+        guards.clean_text(a.contract, "contract", guards.CONTRACT_CAP)
+        allowed = guards.allowed_globs(a.allowed_paths)
+        if job.status in ("failed", "blocked"):
+            raise guards.GuardError(f"job is {job.status}; use retry (or mark_blocked)")
+        crew, floor = guards.crew_for_hit(ctx, job, cast(CrewName, a.crew))
+        try:
+            queued = enqueue_capo(
+                ctx.conn, ctx.settings, ctx.registry, job.id, crew, actor=ctx.actor
+            )
+        except DispatchError as exc:
+            raise guards.GuardError(str(exc)) from exc
+        set_brief(ctx.settings, queued.hit_id, a.contract, allowed)
+        hit_id = queued.hit_id
+        with transaction(ctx.conn):
+            set_pending(
+                ctx,
+                {
+                    "kind": "capo",
+                    "call": ctx.current_call_id,
+                    "hit": hit_id,
+                    "job": job.id,
+                    "floor": floor,
+                },
+            )
+    result: dict[str, Any] = interrupt({"kind": "capo", "hit": hit_id})
+    with transaction(ctx.conn):
+        clear_pending(ctx)
+    return as_text(result)
+
+
+class Retry(BaseModel):
+    job_id: str
+    feedback: str = Field(description="What went wrong (e.g. the vetting output) and what to fix")
+    crew: Literal["local", "claude"] = "local"
+
+
+def retry(ctx: TickContext, a: Retry) -> str:
+    p = pending(ctx)
+    resumed = p and p.get("kind") == "capo" and p.get("call") == ctx.current_call_id
+    job = guards.own_job(ctx, a.job_id)
+    if not resumed:
+        guards.attempts_left(job)
+        if job.status not in ("failed", "vetting", "ready", "backlog"):
+            raise guards.GuardError(f"job is {job.status}; nothing to retry")
+        with transaction(ctx.conn):
+            jobs_repo.set_status(ctx.conn, job.id, "ready")
+            ledger.write(ctx.conn, ctx.actor, "job_retry", racket_id=ctx.racket.id, job_id=job.id)
+    contract = (
+        f"{job.description or job.title}\n\n## Feedback from the last attempt\n\n{a.feedback}"
+    )
+    return send_capo(
+        ctx, SendCapo(job_id=job.id, contract=contract[: guards.CONTRACT_CAP], crew=a.crew)
+    )
+
+
+# ------------------------------------------------------------------ open_pr / mark_blocked
+
+
+class OpenPr(BaseModel):
+    job_id: str
+    title: str = Field(max_length=120)
+    body: str = Field(max_length=8000)
+
+
+def open_pr(ctx: TickContext, a: OpenPr) -> str:
+    """Push the job branch and open a PR — only if vetting passed on the branch's HEAD."""
+    job = guards.own_job(ctx, a.job_id)
+    if job.status != "vetting":
+        raise guards.GuardError(f"job is {job.status}; a PR needs a finished, vetted hit")
+    vetting = latest_vetting(ctx, job.id)
+    if not vetting or not vetting.get("passed"):
+        raise guards.GuardError("vetting has not passed for this job; retry or mark_blocked")
+    hit = ctx.conn.execute(
+        "SELECT turf_path FROM hits WHERE job_id = ? AND role = 'capo' AND status = 'succeeded' "
+        "ORDER BY ended_at DESC LIMIT 1",
+        (job.id,),
+    ).fetchone()
+    if hit is None or not hit["turf_path"]:
+        raise guards.GuardError("no finished hit with a turf for this job")
+    base = str(ctx.racket.settings.get("git", {}).get("base_branch", "main"))
+    branch = turf_mod.branch_for(ctx.racket, job)
+    t = turf_mod.Turf(Path(hit["turf_path"]), branch, base)
+    head = turf_mod.head_sha(t)
+    if vetting.get("head_sha") != head:
+        raise guards.GuardError("the branch moved since vetting; vetting must pass on HEAD")
+    prefix = str(ctx.racket.settings.get("git", {}).get("branch_prefix", "agent/"))
+    if not branch.startswith(prefix) or branch == base:
+        raise guards.GuardError("job branches must use the racket's agent prefix")
+    guards.sitdown_cleared(ctx, job, turf_mod.diff_paths(t))
+    guards.clean_text(a.title + "\n" + a.body, "PR text", 8200)
+    front = cast(Front, ctx.registry.get("fronts", ctx.racket.front))
+    try:
+        url = front.open_pr(t.path, branch, base, a.title, a.body)
+    except Exception as exc:
+        raise guards.GuardError(f"the front couldn't open the PR: {exc}") from exc
+    with transaction(ctx.conn):
+        ctx.conn.execute(
+            "UPDATE jobs SET status = 'in_review', pr_url = ?, updated_at = strftime("
+            "'%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+            (url, job.id),
+        )
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "pr_opened",
+            racket_id=ctx.racket.id,
+            job_id=job.id,
+            detail={"url": url, "branch": branch},
+        )
+    return f"opened {url}"
+
+
+class MarkBlocked(BaseModel):
+    job_id: str
+    reason: str = Field(max_length=500)
+
+
+def mark_blocked(ctx: TickContext, a: MarkBlocked) -> str:
+    job = guards.own_job(ctx, a.job_id)
+    guards.clean_text(a.reason, "reason", 500)
+    with transaction(ctx.conn):
+        jobs_repo.set_status(ctx.conn, job.id, "blocked")
+        kickups.add(
+            ctx.conn,
+            ctx.racket.id,
+            "blocked",
+            f"{job.title}: {a.reason}",
+            urgency="high" if job.critical else "normal",
+        )
+        ledger.write(ctx.conn, ctx.actor, "job_blocked", racket_id=ctx.racket.id, job_id=job.id)
+    return f"{job.id} blocked"
+
+
+# ------------------------------------------------------------------ sit-downs
+
+
+class CallSitdown(BaseModel):
+    question: str
+    options: list[str] = Field(default_factory=list, max_length=6)
+    context: str = ""
+    urgency: Literal["low", "normal", "high"] = "normal"
+    job_id: str | None = None
+
+
+def call_sitdown(ctx: TickContext, a: CallSitdown) -> str:
+    """Ask Don; pause until he answers on the racket page."""
+    p = pending(ctx)
+    if p and p.get("kind") == "sitdown" and p.get("call") == ctx.current_call_id:
+        sitdown_id = p["sitdown"]
+    else:
+        job = guards.own_job(ctx, a.job_id) if a.job_id else None
+        guards.clean_text(
+            a.question + "\n" + a.context + "\n" + "\n".join(a.options),
+            "sit-down",
+            guards.QUESTION_CAP * 3,
+        )
+        with transaction(ctx.conn):
+            sitdown_id = sitdowns_repo.create(
+                ctx.conn,
+                racket_id=ctx.racket.id,
+                job_id=job.id if job else None,
+                thread_id=ctx.racket.id,
+                question=a.question,
+                options=a.options,
+                context=a.context or None,
+                urgency=a.urgency,
+            )
+            if job:
+                jobs_repo.set_status(ctx.conn, job.id, "sitdown")
+            # The Underboss sees only that a decision is needed, and how urgent (§3.2).
+            kickups.add(
+                ctx.conn,
+                ctx.racket.id,
+                "sitdown_required",
+                "A decision is needed.",
+                urgency=a.urgency,
+            )
+            ledger.write(
+                ctx.conn,
+                ctx.actor,
+                "sitdown_called",
+                racket_id=ctx.racket.id,
+                job_id=job.id if job else None,
+                detail={"sitdown": sitdown_id},
+            )
+            set_pending(
+                ctx,
+                {
+                    "kind": "sitdown",
+                    "call": ctx.current_call_id,
+                    "sitdown": sitdown_id,
+                    "job": job.id if job else None,
+                },
+            )
+    answer: str = interrupt({"kind": "sitdown", "sitdown": sitdown_id})
+    with transaction(ctx.conn):
+        clear_pending(ctx)
+        sd = sitdowns_repo.get(ctx.conn, sitdown_id)
+        if sd and sd.job_id:
+            jobs_repo.set_status(ctx.conn, sd.job_id, "ready")
+    if guards.is_clean_safe(answer):
+        ctx.dossier.set_fact(f"sitdown:{sitdown_id}", {"answer": answer})
+    return f"Don answered: {answer}"
+
+
+# ------------------------------------------------------------------ dossier writes
+
+
+class UpdatePage(BaseModel):
+    page: str = Field(description="Slug, e.g. context, architecture, modules/billing")
+    content: str = Field(description="Markdown body; link pages with [[page]]")
+    sources: list[str] = Field(
+        min_length=1, description="raw/<file>, commit sha, hit or sit-down id"
+    )
+    kind: str = Field(description="One word: context, module, domain, decision, gotcha, experiment")
+    summary: str = Field(max_length=200, description="One line for the index")
+
+
+def update_page(ctx: TickContext, a: UpdatePage) -> str:
+    r = ctx.dossier.update_page(a.page, a.content, a.sources, kind=a.kind, summary=a.summary)
+    note = f"; links to missing pages: {', '.join(r.broken_links)}" if r.broken_links else ""
+    return f"{'created' if r.created else 'updated'} {r.page} ({r.tokens} tokens){note}"
+
+
+class SetFact(BaseModel):
+    key: str
+    value: Any
+
+
+def set_fact(ctx: TickContext, a: SetFact) -> str:
+    ctx.dossier.set_fact(guards.fact_key(a.key), a.value)
+    return f"fact {a.key} set"
+
+
+# ------------------------------------------------------------------ kick-ups / end
+
+
+class KickUp(BaseModel):
+    kind: Literal["progress", "blocked", "done", "risk", "daily"]
+    summary: str = Field(max_length=guards.KICKUP_CAP)
+    urgency: Literal["low", "normal", "high"] = "normal"
+
+
+def kick_up(ctx: TickContext, a: KickUp) -> str:
+    guards.clean_text(a.summary, "kick-up", guards.KICKUP_CAP)
+    with transaction(ctx.conn):
+        kickups.add(ctx.conn, ctx.racket.id, a.kind, a.summary, urgency=a.urgency)
+        whispers.add(ctx.conn, "kickup", racket_id=ctx.racket.id, payload={"kind": a.kind})
+    return "kicked up"
+
+
+class EndTick(BaseModel):
+    summary: str = Field(max_length=500)
+
+
+def end_tick(ctx: TickContext, a: EndTick) -> str:
+    return "tick ended"
+
+
+TOOLS = [
+    Tool(
+        "send_capo",
+        "Send a Capo to do a job; returns its result and the vetting report.",
+        SendCapo,
+        send_capo,
+    ),
+    Tool("retry", "Send the Capo again on a failed job, with feedback.", Retry, retry),
+    Tool("open_pr", "Push the branch and open a PR (vetting must have passed).", OpenPr, open_pr),
+    Tool("mark_blocked", "Give up on a job, with the reason.", MarkBlocked, mark_blocked),
+    Tool("call_sitdown", "Ask Don a question and wait for his answer.", CallSitdown, call_sitdown),
+    Tool(
+        "update_page",
+        "Write or replace a wiki page (small; cite sources).",
+        UpdatePage,
+        update_page,
+    ),
+    Tool("set_fact", "Record a structured fact.", SetFact, set_fact),
+    Tool("kick_up", "Report up to the Underboss (short, no secrets).", KickUp, kick_up),
+    Tool("end_tick", "Finish this tick with a one-line summary.", EndTick, end_tick),
+]

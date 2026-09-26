@@ -69,6 +69,10 @@ def diff_paths(turf: Turf) -> list[str]:
     return [line for line in out.stdout.splitlines() if line]
 
 
+def head_sha(turf: Turf) -> str:
+    return _git(turf.path, "rev-parse", "HEAD").stdout.strip()
+
+
 def commits_ahead(turf: Turf) -> int:
     out = _git(turf.path, "rev-list", "--count", f"{turf.base}..HEAD", check=False)
     return int(out.stdout.strip() or 0) if out.returncode == 0 else 0

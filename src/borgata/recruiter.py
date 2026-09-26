@@ -33,6 +33,8 @@ from borgata.models import Racket
 from borgata.plugins.registry import Registry
 
 ACTOR = "recruiter"
+# `underboss` names the Underboss's own dossier folder and namespace.
+RESERVED_IDS = frozenset({"underboss", "family", "books"})
 
 _FRONT_HOSTS = {
     "github.com": "github",
@@ -106,6 +108,8 @@ def enlist(
     except ValidationError as exc:
         raise EnlistError(problems_of(exc)) from exc
     problems = _check_plugins(m, registry) + _check_confined(m, draft.racket_path)
+    if m.id in RESERVED_IDS:
+        problems.append(f"id: {m.id!r} is reserved")
     if problems:
         raise EnlistError(problems)
 
@@ -135,6 +139,40 @@ def enlist(
     racket = rackets_repo.get(conn, m.id)
     assert racket is not None
     return racket
+
+
+ONBOARDING_TITLE = "Onboarding: learn this racket and build its wiki"
+ONBOARDING_BRIEF = """Survey the repo (read_repo, grep_repo) and every document in raw/ (list_raw,
+read_raw). Build the first wiki pages with update_page: `context` (what the racket is for:
+business, users, goals, constraints), `architecture` (main parts and how they fit), `glossary`
+(domain terms), plus one page per important module or flow. Cite sources on every page. List
+open questions on a `questions` page, and call_sitdown for any Don must answer before real
+work starts. No Capo is needed for this job; mark it done by kicking up `done` when the wiki
+covers the racket."""
+
+
+def onboarding_job(conn: sqlite3.Connection, racket_id: str) -> str | None:
+    """On first bless the Consigliere's first job is onboarding (§8.7 step 6). Idempotent."""
+    exists = conn.execute(
+        "SELECT id FROM jobs WHERE racket_id = ? AND title = ?", (racket_id, ONBOARDING_TITLE)
+    ).fetchone()
+    if exists:
+        return None
+    from borgata.db import jobs as jobs_repo
+    from borgata.db import whispers
+
+    job = jobs_repo.create(
+        conn,
+        racket_id,
+        ONBOARDING_TITLE,
+        description=ONBOARDING_BRIEF,
+        source="consigliere",
+        priority=1,
+    )
+    jobs_repo.set_status(conn, job.id, "ready")
+    whispers.add(conn, "job_added", racket_id=racket_id, job_id=job.id)
+    ledger.write(conn, ACTOR, "onboarding_job", racket_id=racket_id, job_id=job.id)
+    return job.id
 
 
 def check_rackets(conn: sqlite3.Connection) -> list[str]:

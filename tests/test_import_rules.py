@@ -153,3 +153,19 @@ def test_direction_checker_sees_absolute_and_relative_plugin_imports(tmp_path: P
     names = imports_of(bad, tmp_path)
     assert any(_in_plugin_package(n) and n.startswith("borgata.crews") for n in names)
     assert any(_in_plugin_package(n) and n.startswith("borgata.fronts") for n in names)
+
+
+def test_cli_startup_does_not_load_llm_libraries() -> None:
+    """`borgata underboss run` goes through the CLI; importing it must not pull LangChain."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, borgata.cli\n"
+        "bad = [m for m in sys.modules if m.split('.')[0] in "
+        "('langchain', 'langchain_core', 'langgraph', 'ollama', 'anthropic', "
+        "'langchain_ollama', 'langchain_anthropic')]\n"
+        "print(','.join(bad))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == ""

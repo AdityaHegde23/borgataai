@@ -42,15 +42,17 @@ from borgata.capo.dispatcher import (
 )
 from borgata.capo.runner import RUNNER_PID
 from borgata.config import Settings
-from borgata.db import family, kickups, ledger
+from borgata.db import family, kickups, ledger, whispers
 from borgata.db import hits as hits_repo
 from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
 from borgata.db.connection import connect
 from borgata.db.hits import Hit
 from borgata.db.tx import transaction
+from borgata.dossier import lint as dossier_lint
+from borgata.dossier import racket_namespace
 from borgata.models import CrewName, Job, Racket
-from borgata.plugins.protocols import Trade
+from borgata.plugins.protocols import Front, Trade
 from borgata.plugins.registry import Registry
 from borgata.underboss.engine import control, queue, rules
 
@@ -59,8 +61,12 @@ log = structlog.get_logger(__name__)
 ACTOR = "underboss"
 HEARTBEAT = "underboss_heartbeat"
 RUNNER_GRACE_S = 120  # a claimed hit may take this long to write its runner pid
+# Events that wake the racket's Consigliere. (`kickup` is for the Underboss agent: waking
+# the Consigliere that sent it would loop.)
 WAKE_TYPES = frozenset(
     {
+        "pr_merged",
+        "pr_rejected",
         "job_added",
         "hit_finished",
         "sitdown_answered",
@@ -68,15 +74,27 @@ WAKE_TYPES = frozenset(
         "order",
         "raw_added",
         "wiki_edited",
-        "kickup",
     }
 )
 
 Spawner = Callable[[Settings, str], int]
+# The Consigliere runs in its own process; the engine only knows its module name, so it
+# never imports LLM libraries.
+CONSIGLIERE_RUNNER = "borgata.consigliere.runner"
+CAPO_RUNNER = "borgata.capo.runner"
 
 
 def spawn_runner(settings: Settings, hit_id: str) -> int:
-    """Start `python -m borgata.capo.runner` for a hit in its own session; returns its pid."""
+    """Start the Capo runner for a hit in its own session; returns its pid."""
+    return _spawn_module(settings, hit_id, CAPO_RUNNER)
+
+
+def spawn_consigliere(settings: Settings, hit_id: str) -> int:
+    """Start one Consigliere tick in its own session; returns its pid."""
+    return _spawn_module(settings, hit_id, CONSIGLIERE_RUNNER)
+
+
+def _spawn_module(settings: Settings, hit_id: str, module: str) -> int:
     hit_dir = hit_dir_for(settings, hit_id)
     hit_dir.mkdir(parents=True, exist_ok=True)
     with (hit_dir / "runner.log").open("a") as out:
@@ -84,7 +102,7 @@ def spawn_runner(settings: Settings, hit_id: str) -> int:
             [
                 sys.executable,
                 "-m",
-                "borgata.capo.runner",
+                module,
                 hit_id,
                 "--settings-json",
                 settings.model_dump_json(),
@@ -100,6 +118,8 @@ def spawn_runner(settings: Settings, hit_id: str) -> int:
 @dataclass
 class TickReport:
     started: list[str] = field(default_factory=list)
+    ticks: list[str] = field(default_factory=list)
+    prs: list[str] = field(default_factory=list)
     enqueued: list[str] = field(default_factory=list)
     rerouted: list[str] = field(default_factory=list)
     killed: list[str] = field(default_factory=list)
@@ -115,12 +135,14 @@ class Engine:
         registry: Registry,
         *,
         spawn: Spawner = spawn_runner,
+        spawn_tick: Spawner = spawn_consigliere,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.settings = settings
         self.cfg = settings.engine
         self.registry = registry
         self.spawn = spawn
+        self.spawn_tick = spawn_tick
         self.clock = clock
 
     # ------------------------------------------------------------------ public
@@ -136,9 +158,12 @@ class Engine:
         with transaction(conn):
             bank.maybe_reopen(conn, now)
         self._racket_rules(conn, now)
+        self._poll_prs(conn, now, report)
         if not family.lying_low(conn):
             if self.cfg.direct_dispatch:
                 self._direct_dispatch(conn, now, report)
+            else:
+                self._wake_consiglieres(conn, now, report)
             self._start_queued(conn, now, report)
         return report
 
@@ -167,7 +192,18 @@ class Engine:
             with contextlib.suppress(ProcessLookupError, PermissionError, TypeError):
                 if hit.pid and _alive(hit.pid):
                     os.killpg(hit.pid, 9)  # an orphaned claude whose runner died
-            finish_lost(conn, self.settings, self.registry, hit.id)
+            if hit.role == "capo":
+                finish_lost(conn, self.settings, self.registry, hit.id)
+            else:  # a lost agent tick: its checkpoint survives; the next wake resumes it
+                with transaction(conn):
+                    hits_repo.finish(conn, hit.id, status="killed", exit_reason="killed: lost")
+                    ledger.write(
+                        conn,
+                        ACTOR,
+                        "tick_lost",
+                        racket_id=hit.racket_id,
+                        detail={"hit": hit.id, "role": hit.role},
+                    )
             report.lost.append(hit.id)
             log.warning("hit_lost", hit=hit.id)
 
@@ -227,6 +263,109 @@ class Engine:
             stamps.append(_newest_file(Path(hit.turf_path)))
         return max(stamps)
 
+    def _wake_consiglieres(
+        self, conn: sqlite3.Connection, now: datetime, report: TickReport
+    ) -> None:
+        """Start a Consigliere tick for each racket that has news or is due (§8.2, §9)."""
+        running = [h for h in hits_repo.with_status(conn, "running") if h.role == "consigliere"]
+        busy = {h.racket_id for h in running}
+        free = {
+            "local": self.cfg.local_agent_lanes - sum(h.crew == "local" for h in running),
+            "claude": self.cfg.claude_agent_lanes - sum(h.crew == "claude" for h in running),
+        }
+        due: list[tuple[bool, Racket]] = []
+        for racket in rackets_repo.list_all(conn):
+            if not racket.blessed or racket.status not in ("active", "sitdown"):
+                continue
+            if racket.id in busy:
+                continue
+            woken = family.get(conn, f"consigliere_wake:{racket.id}") is not None
+            last = _parse(family.get(conn, f"consigliere_last_tick:{racket.id}"))
+            scheduled = last is None or now - last > timedelta(hours=self.cfg.consigliere_tick_h)
+            if woken or scheduled:
+                due.append((not woken, racket))  # woken rackets first
+        due.sort(
+            key=lambda wr: (
+                wr[0],
+                queue.sort_key(
+                    wr[1], Job("", wr[1].id, ""), is_boosted=queue.boosted(conn, wr[1].id, now)
+                ),
+            )
+        )
+        for _, racket in due:
+            crew = racket.consigliere_crew
+            if free[crew] <= 0:
+                continue
+            model = (
+                self.settings.crews.claude.api_model
+                if crew == "claude"
+                else self.settings.crews.local.model
+            )
+            with transaction(conn):
+                hit_id = hits_repo.create(
+                    conn,
+                    role="consigliere",
+                    model=model,
+                    racket_id=racket.id,
+                    job_id=None,
+                    crew=crew,
+                )
+                hits_repo.claim_start(conn, hit_id)
+                family.delete(conn, f"consigliere_wake:{racket.id}")
+                ledger.write(
+                    conn, ACTOR, "consigliere_woken", racket_id=racket.id, detail={"hit": hit_id}
+                )
+            self.spawn_tick(self.settings, hit_id)
+            report.ticks.append(hit_id)
+            free[crew] -= 1
+
+    def _poll_prs(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        """Merged PRs finish their job; rejected ones go back to the Consigliere (§8.1)."""
+        last = _parse(family.get(conn, "prs_polled_at"))
+        if last and now - last < timedelta(minutes=self.cfg.pr_poll_min):
+            return
+        with transaction(conn):
+            family.put(conn, "prs_polled_at", _iso(now))
+        rows = conn.execute(
+            "SELECT id, racket_id, pr_url FROM jobs "
+            "WHERE status = 'in_review' AND pr_url IS NOT NULL"
+        ).fetchall()
+        for row in rows:
+            racket = rackets_repo.get(conn, row["racket_id"])
+            if racket is None:
+                continue
+            try:
+                front = cast(Front, self.registry.get("fronts", racket.front))
+                state = front.pr_state(row["pr_url"])
+            except Exception as exc:  # host down, auth expired: try again next poll
+                log.warning("pr_poll_failed", job=row["id"], error=str(exc)[:200])
+                continue
+            if state.state == "open":
+                continue
+            with transaction(conn):
+                if state.state == "merged":
+                    jobs_repo.set_status(conn, row["id"], "done")
+                    rackets_repo.touch_progress(conn, racket.id)
+                    kickups.add(conn, racket.id, "done", "A PR was merged.")
+                    whispers.add(conn, "pr_merged", racket_id=racket.id, job_id=row["id"])
+                else:
+                    jobs_repo.set_status(conn, row["id"], "ready")
+                    family.put(
+                        conn,
+                        f"pr_feedback:{row['id']}",
+                        (state.feedback or "PR closed without feedback.")[:4000],
+                    )
+                    whispers.add(conn, "pr_rejected", racket_id=racket.id, job_id=row["id"])
+                ledger.write(
+                    conn,
+                    ACTOR,
+                    f"pr_{state.state}",
+                    racket_id=racket.id,
+                    job_id=row["id"],
+                    detail={"url": row["pr_url"]},
+                )
+            report.prs.append(row["id"])
+
     def _racket_rules(self, conn: sqlite3.Connection, now: datetime) -> None:
         for racket in rackets_repo.list_all(conn):
             if not racket.blessed or racket.status != "active":
@@ -247,6 +386,22 @@ class Engine:
                         detail={"reason": "starvation"},
                     )
             self._stale_check(conn, racket, jobs, now)
+            self._weekly_lint(conn, racket, now)
+
+    def _weekly_lint(self, conn: sqlite3.Connection, racket: Racket, now: datetime) -> None:
+        """Dossier lint once a week per racket (§7.4); findings land in family state."""
+        key = f"dossier_linted_at:{racket.id}"
+        last = _parse(family.get(conn, key))
+        if last and now - last < timedelta(days=7):
+            return
+        if not (racket.dossier_path / "wiki").is_dir():
+            return
+        with transaction(conn):
+            family.put(conn, key, _iso(now))
+        try:
+            dossier_lint.lint(conn, racket_namespace(racket.id), racket.dossier_path, actor=ACTOR)
+        except Exception as exc:  # a broken page must not stop the engine
+            log.warning("dossier_lint_failed", racket=racket.id, error=str(exc)[:200])
 
     def _stale_check(
         self, conn: sqlite3.Connection, racket: Racket, jobs: list[Job], now: datetime

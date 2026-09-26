@@ -26,13 +26,23 @@ class FamilyLimits(BaseModel):
     consigliere_steps_per_tick: int = 25
 
 
+class DossierSettings(BaseModel):
+    """Dossier caps (§7.4). Pages stay small so the local crew can read them whole."""
+
+    page_max_chars: int = 6_000  # about 1,500 tokens; bigger writes are refused (split)
+    read_max_chars: int = 12_000  # read_page truncates beyond this
+    raw_max_lines: int = 200  # read_raw default window
+    search_limit: int = 8
+
+
 class LocalCrewSettings(BaseModel):
     model: str = "qwen3.8:27b"
     ollama_url: str = "http://localhost:11434"
 
 
 class ClaudeCrewSettings(BaseModel):
-    model: str = "opus"
+    model: str = "opus"  # Claude Code alias for Capo hits
+    api_model: str = "claude-opus-5-5"  # API model id for Claude-crew Consigliere/Underboss ticks
 
 
 class CrewSettings(BaseModel):
@@ -51,11 +61,22 @@ class EngineSettings(BaseModel):
     stall_min: float = 10.0
     starvation_h: float = 6.0
     stale_racket_h: float = 24.0
-    direct_dispatch: bool = True
+    direct_dispatch: bool = False  # Phase 3: the Consigliere decides (D-007)
+    consigliere_tick_h: float = 2.0
+    pr_poll_min: float = 10.0
     upgrade_wait_min: float = 20.0
     bank_close_at: float = 0.95
     upgrade_ceiling: float = 0.70
     bank_cooldown_h: float = 3.0
+
+
+class VettingSettings(BaseModel):
+    """Vetting runner defaults (§11)."""
+
+    gitleaks_bin: str = "gitleaks"  # name on PATH or absolute path; missing = Omertà fails
+    omerta_timeout_s: int = 300
+    cmd_timeout_min: float = 20  # per `cmd` step, unless the spec sets its own
+    output_chars: int = 4000  # per-step output kept in the report (the tail)
 
 
 class Settings(BaseSettings):
@@ -74,8 +95,10 @@ class Settings(BaseSettings):
     turf_root: Path = Path("~/.borgata/turf")
     claude_bin: str = "claude"
     limits: FamilyLimits = FamilyLimits()
+    dossier: DossierSettings = DossierSettings()
     crews: CrewSettings = CrewSettings()
     engine: EngineSettings = EngineSettings()
+    vetting: VettingSettings = VettingSettings()
 
     @classmethod
     def settings_customise_sources(

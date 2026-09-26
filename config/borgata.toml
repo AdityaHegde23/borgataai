@@ -15,6 +15,12 @@ capo_retries_local = 2
 claude_budget_usd_per_job = 5.0
 consigliere_steps_per_tick = 25
 
+[dossier]                          # knowledge-base caps (docs/PROJECT.md §7.4)
+page_max_chars = 6000              # about 1,500 tokens; bigger page writes are refused
+read_max_chars = 12000             # read_page truncates beyond this
+raw_max_lines = 200                # read_raw window
+search_limit = 8
+
 [crews.local]                      # Capo hits on Qwen through Ollama's Anthropic endpoint
 model = "qwen3.8:27b"
 ollama_url = "http://localhost:11434"
@@ -31,8 +37,15 @@ claude_agent_lanes = 2
 stall_min = 10                     # no output and no turf change → kill
 starvation_h = 6
 stale_racket_h = 24
-direct_dispatch = true             # engine sends ready jobs itself until the Consigliere (D-007)
+direct_dispatch = false            # true: engine sends jobs itself, no Consigliere (D-007)
+consigliere_tick_h = 2             # scheduled Consigliere tick per blessed racket
+pr_poll_min = 10                   # how often open PRs are checked for merge/rejection
 upgrade_wait_min = 20              # P2–P4 local hit waiting this long may go to Claude (D-003)
 bank_close_at = 0.95               # seven-day utilization that closes the Bank (D-004)
 upgrade_ceiling = 0.70             # upgrades only below this utilization
 bank_cooldown_h = 3                # reopen delay when a limit hit gives no reset time
+[vetting]                          # the vetting runner (docs/PROJECT.md §11)
+gitleaks_bin = "gitleaks"          # on PATH or absolute; if missing, Omertà fails closed
+omerta_timeout_s = 300
+cmd_timeout_min = 20               # per command step (trade and manifest `vetting:`)
+output_chars = 4000                # per-step output kept in the report (the tail)

@@ -20,7 +20,7 @@ from borgata.db.connection import connect
 from borgata.db.migrate import MigrationError, current_version, discover, migrate
 from borgata.db.tx import transaction
 from borgata.plugins.registry import get_registry
-from borgata.recruiter import EnlistError, check_rackets, enlist, survey
+from borgata.recruiter import EnlistError, check_rackets, enlist, onboarding_job, survey
 
 app = typer.Typer(help="Borgata: local multi-agent orchestration.", no_args_is_help=True)
 db_app = typer.Typer(help="Database commands.", no_args_is_help=True)
@@ -143,6 +143,7 @@ def bless(racket_id: str) -> None:
             return
         rackets_repo.set_blessed(conn, racket_id, True)
         ledger.write(conn, "don", "racket_blessed", racket_id=racket_id)
+        onboarding_job(conn, racket_id)
     typer.echo(f"blessed {racket_id}")
 
 
@@ -278,4 +279,5 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
 
 
 # Sub-apps living in their own modules register themselves on import.
+from borgata import cli_consigliere as _cli_consigliere  # noqa: E402, F401
 from borgata import cli_underboss as _cli_underboss  # noqa: E402, F401
