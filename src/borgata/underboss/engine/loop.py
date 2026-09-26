@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -54,7 +54,9 @@ from borgata.dossier import racket_namespace
 from borgata.models import CrewName, Job, Racket
 from borgata.plugins.protocols import Front, Trade
 from borgata.plugins.registry import Registry
-from borgata.underboss.engine import control, queue, rules
+from borgata.underboss.agent import morning_word
+from borgata.underboss.engine import control, p1, queue, rules
+from borgata.wire.sender import send as wire_send
 
 log = structlog.get_logger(__name__)
 
@@ -81,7 +83,9 @@ Spawner = Callable[[Settings, str], int]
 # The Consigliere runs in its own process; the engine only knows its module name, so it
 # never imports LLM libraries.
 CONSIGLIERE_RUNNER = "borgata.consigliere.runner"
+UNDERBOSS_RUNNER = "borgata.underboss.agent.runner"
 CAPO_RUNNER = "borgata.capo.runner"
+AGENT_ROLES = ("consigliere", "underboss")
 
 
 def spawn_runner(settings: Settings, hit_id: str) -> int:
@@ -92,6 +96,11 @@ def spawn_runner(settings: Settings, hit_id: str) -> int:
 def spawn_consigliere(settings: Settings, hit_id: str) -> int:
     """Start one Consigliere tick in its own session; returns its pid."""
     return _spawn_module(settings, hit_id, CONSIGLIERE_RUNNER)
+
+
+def spawn_underboss(settings: Settings, hit_id: str) -> int:
+    """Start one Underboss agent tick in its own session; returns its pid."""
+    return _spawn_module(settings, hit_id, UNDERBOSS_RUNNER)
 
 
 def _spawn_module(settings: Settings, hit_id: str, module: str) -> int:
@@ -119,6 +128,8 @@ def _spawn_module(settings: Settings, hit_id: str, module: str) -> int:
 class TickReport:
     started: list[str] = field(default_factory=list)
     ticks: list[str] = field(default_factory=list)
+    p1: list[str] = field(default_factory=list)
+    boss: list[str] = field(default_factory=list)
     prs: list[str] = field(default_factory=list)
     enqueued: list[str] = field(default_factory=list)
     rerouted: list[str] = field(default_factory=list)
@@ -134,15 +145,18 @@ class Engine:
         settings: Settings,
         registry: Registry,
         *,
-        spawn: Spawner = spawn_runner,
-        spawn_tick: Spawner = spawn_consigliere,
+        spawn: Spawner | None = None,
+        spawn_tick: Spawner | None = None,
+        spawn_boss: Spawner | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.settings = settings
         self.cfg = settings.engine
         self.registry = registry
-        self.spawn = spawn
-        self.spawn_tick = spawn_tick
+        # Resolved at call time so tests can swap the module-level spawners.
+        self.spawn = spawn or (lambda st, h: spawn_runner(st, h))
+        self.spawn_tick = spawn_tick or (lambda st, h: spawn_consigliere(st, h))
+        self.spawn_boss = spawn_boss or (lambda st, h: spawn_underboss(st, h))
         self.clock = clock
 
     # ------------------------------------------------------------------ public
@@ -159,7 +173,9 @@ class Engine:
             bank.maybe_reopen(conn, now)
         self._racket_rules(conn, now)
         self._poll_prs(conn, now, report)
+        self._p1(conn, now, report)  # P1s fire even while lying low
         if not family.lying_low(conn):
+            self._wake_underboss(conn, now, report)
             if self.cfg.direct_dispatch:
                 self._direct_dispatch(conn, now, report)
             else:
@@ -267,8 +283,8 @@ class Engine:
         self, conn: sqlite3.Connection, now: datetime, report: TickReport
     ) -> None:
         """Start a Consigliere tick for each racket that has news or is due (§8.2, §9)."""
-        running = [h for h in hits_repo.with_status(conn, "running") if h.role == "consigliere"]
-        busy = {h.racket_id for h in running}
+        running = [h for h in hits_repo.with_status(conn, "running") if h.role in AGENT_ROLES]
+        busy = {h.racket_id for h in running if h.role == "consigliere"}
         free = {
             "local": self.cfg.local_agent_lanes - sum(h.crew == "local" for h in running),
             "claude": self.cfg.claude_agent_lanes - sum(h.crew == "claude" for h in running),
@@ -318,6 +334,98 @@ class Engine:
             self.spawn_tick(self.settings, hit_id)
             report.ticks.append(hit_id)
             free[crew] -= 1
+
+    def _p1(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        """Only the engine decides a P1 fires (§8.6). The agent may word it within
+        `p1_word_s`; then the template goes out regardless (D-016)."""
+        alerts = p1.evaluate(conn, now, self.settings.p1)
+        dedupe = timedelta(hours=self.settings.wire.dedupe_hours)
+        with transaction(conn):
+            for alert in alerts:
+                key = f"p1_pending:{alert.dedupe_key}"
+                if family.get(conn, key) is not None or _sent_since(
+                    conn, alert.dedupe_key, now - dedupe
+                ):
+                    continue
+                family.put_json(conn, key, {**asdict(alert), "at": _iso(now)})
+                family.put(conn, "underboss_wake", "p1")
+            p1.mark_evaluated(conn, now)
+        for row in conn.execute("SELECT key, value FROM family WHERE key LIKE 'p1_pending:%'"):
+            dedupe_key = row["key"].removeprefix("p1_pending:")
+            alert = json.loads(row["value"])
+            worded = family.get(conn, f"p1_text:{dedupe_key}")
+            waited = (now - (_parse(alert.get("at")) or now)).total_seconds()
+            if worded is None and waited < self.cfg.p1_word_s:
+                continue
+            wire = self.settings.wire
+            outcome = wire_send(
+                conn,
+                level="P1",
+                dedupe_key=dedupe_key,
+                message=worded or alert["text"],
+                racket_id=alert.get("racket_id"),
+                channels=wire.channels,
+                urgent=bool(alert.get("wake")),
+                wake_channels=wire.wake_channels,
+                config=wire,
+                registry=self.registry,
+                now=now,
+                actor=ACTOR,
+            )
+            with transaction(conn):
+                family.delete(conn, row["key"])
+                family.delete(conn, f"p1_text:{dedupe_key}")
+            report.p1.append(f"{dedupe_key}:{outcome.status}")
+
+    def _wake_underboss(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        """The Underboss agent ticks for P1 wording, the Morning Word, alarming kick-ups,
+        Don's family answers, and every `underboss_tick_h` (§8.9)."""
+        if not self.cfg.underboss_agent:
+            return
+        running = [h for h in hits_repo.with_status(conn, "running") if h.role in AGENT_ROLES]
+        if any(h.role == "underboss" for h in running):
+            return
+        crew = self.cfg.underboss_crew
+        lanes = self.cfg.local_agent_lanes if crew == "local" else self.cfg.claude_agent_lanes
+        if sum(h.crew == crew for h in running) >= lanes:
+            return
+        last = _parse(family.get(conn, "underboss_last_tick"))
+        reasons = []
+        if family.get(conn, "underboss_wake"):
+            reasons.append(family.get(conn, "underboss_wake"))
+        local = now.astimezone()
+        if local.hour >= self.cfg.morning_hour and not morning_word.written_today(
+            conn, now.date().isoformat()
+        ):
+            reasons.append("morning")
+        since = _iso(last) if last else _iso(now - timedelta(hours=24))
+        alarming = conn.execute(
+            "SELECT COUNT(*) FROM kickups WHERE created_at > ? AND (kind IN "
+            "('blocked','risk','sitdown_required') OR urgency = 'high')",
+            (since,),
+        ).fetchone()[0]
+        if alarming:
+            reasons.append("kickups")
+        if last is None or now - last > timedelta(hours=self.cfg.underboss_tick_h):
+            reasons.append("schedule")
+        if not reasons:
+            return
+        model = (
+            self.settings.crews.claude.api_model
+            if crew == "claude"
+            else self.settings.crews.local.model
+        )
+        with transaction(conn):
+            hit_id = hits_repo.create(
+                conn, role="underboss", model=model, racket_id=None, job_id=None, crew=crew
+            )
+            hits_repo.claim_start(conn, hit_id)
+            family.delete(conn, "underboss_wake")
+            # Mark the tick now so a slow agent isn't woken again for the same reasons.
+            family.put(conn, "underboss_last_tick", _iso(now))
+            ledger.write(conn, ACTOR, "underboss_woken", detail={"hit": hit_id, "reasons": reasons})
+        self.spawn_boss(self.settings, hit_id)
+        report.boss.append(hit_id)
 
     def _poll_prs(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
         """Merged PRs finish their job; rejected ones go back to the Consigliere (§8.1)."""
@@ -546,6 +654,14 @@ class Engine:
 
 
 # ---------------------------------------------------------------------- helpers
+
+
+def _sent_since(conn: sqlite3.Connection, dedupe_key: str, since: datetime) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM wires WHERE dedupe_key = ? AND status = 'sent' AND created_at >= ? LIMIT 1",
+        (dedupe_key, _iso(since)),
+    ).fetchone()
+    return row is not None
 
 
 def _queued_at(conn: sqlite3.Connection, hit: Hit, now: datetime) -> datetime:

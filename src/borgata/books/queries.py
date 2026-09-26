@@ -256,3 +256,12 @@ def max_ledger_id(conn: sqlite3.Connection) -> int:
 
 def _count(conn: sqlite3.Connection, sql: str, *params: object) -> int:
     return int(conn.execute(sql, params).fetchone()[0])
+
+
+def family_sitdowns(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Open family-level sit-downs raised by the Underboss agent (§8.9)."""
+    rows = conn.execute(
+        "SELECT id, question, options, urgency, created_at FROM family_sitdowns "
+        "WHERE status = 'open' ORDER BY created_at"
+    ).fetchall()
+    return [{**dict(r), "options": json.loads(r["options"] or "[]")} for r in rows]

@@ -53,6 +53,9 @@ uv run borgata job add <racket> "<title>"   # add a job (until the Books exist)
 uv run borgata send capo <job-id> --crew local|claude   # one Capo hit, now
 uv run borgata roll-call         # list rackets, jobs and hits
 uv run borgata underboss run [--once]   # the engine loop
+uv run borgata underboss tick [--fallback]   # one Underboss agent tick by hand
+uv run borgata wire test [--channel NAME]   # really sends a test message
+uv run borgata lookout run [--once]       # the watchdog
 uv run borgata consigliere tick <racket> [--fallback]   # one tick by hand
 uv run borgata books serve [--port 8765]   # the Books on 127.0.0.1
 uv run borgata lay-low [--now|--off]   # global pause (--now kills running hits)

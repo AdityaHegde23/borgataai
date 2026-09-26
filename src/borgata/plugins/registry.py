@@ -33,7 +33,11 @@ BUILTINS: dict[PluginKind, dict[str, str]] = {
         "github": "borgata.fronts.github:GitHubFront",
         "azure_devops": "borgata.fronts.azure_devops:AzureDevOpsFront",
     },
-    "wire_channels": {},
+    "wire_channels": {
+        "imessage": "borgata.wire.imessage:IMessageChannel",
+        "facetime": "borgata.wire.facetime:FaceTimeChannel",
+        "ntfy": "borgata.wire.ntfy:NtfyChannel",
+    },
     "vetting_steps": {
         "omerta": "borgata.vetting.omerta:OmertaStep",
         "scope": "borgata.vetting.scope:ScopeStep",

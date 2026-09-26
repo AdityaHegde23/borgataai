@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
@@ -63,6 +63,11 @@ class EngineSettings(BaseModel):
     stale_racket_h: float = 24.0
     direct_dispatch: bool = False  # Phase 3: the Consigliere decides (D-007)
     consigliere_tick_h: float = 2.0
+    underboss_agent: bool = True  # false: the engine runs alone (templates only)
+    underboss_tick_h: float = 4.0
+    underboss_crew: Literal["local", "claude"] = "local"
+    morning_hour: int = 7  # local time; the Morning Word is due from this hour
+    p1_word_s: float = 30.0  # how long a fired P1 waits for the agent's words (D-016)
     pr_poll_min: float = 10.0
     upgrade_wait_min: float = 20.0
     bank_close_at: float = 0.95
@@ -90,6 +95,40 @@ class BooksSettings(BaseModel):
     editor_url: str = "vscode://file{path}"
 
 
+class WireConfig(BaseModel):
+    """The Wire (§8.6): channel order, the iMessage handle (not a secret), dedupe window.
+
+    The ntfy topic is a secret and lives in the Keychain ('borgata' / 'ntfy_topic').
+    """
+
+    channels: list[str] = ["imessage", "ntfy"]  # tried in order; first success wins
+    wake_channels: list[str] = []  # rung too for "wake me" P1s, e.g. ["facetime"]
+    imessage_to: str = ""  # phone number or Apple ID email; empty -> iMessage fails cleanly
+    ntfy_server: str = "https://ntfy.sh"
+    dedupe_hours: float = 6.0
+    send_timeout_s: float = 30.0
+
+
+class P1Config(BaseModel):
+    """Thresholds for the engine's P1 rules (§8.6)."""
+
+    disk_min_free_pct: float = 5.0
+    disk_min_free_gb: float = 2.0
+    sitdown_open_hours: float = 4.0
+    deadline_hours: float = 48.0
+    denials_min: int = 5  # permission denials in one hit that count as a forbidden-action loop
+    ledger_grace_s: float = 60.0  # re-scan this far behind the last evaluation (late commits)
+
+
+class LookoutConfig(BaseModel):
+    """The Lookout (§3): watches the Underboss heartbeat."""
+
+    stale_minutes: float = 5.0
+    interval_s: float = 60.0
+    expect_engine: bool = True  # a missing heartbeat is a P1 too
+    busy_timeout_s: float = 10.0
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
@@ -111,6 +150,9 @@ class Settings(BaseSettings):
     engine: EngineSettings = EngineSettings()
     vetting: VettingSettings = VettingSettings()
     books: BooksSettings = BooksSettings()
+    wire: WireConfig = WireConfig()
+    p1: P1Config = P1Config()
+    lookout: LookoutConfig = LookoutConfig()
 
     @classmethod
     def settings_customise_sources(

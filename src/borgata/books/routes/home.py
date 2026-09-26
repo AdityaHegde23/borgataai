@@ -20,6 +20,7 @@ def _home(request: Request, **extra: Any) -> dict[str, Any]:
     with db(request) as conn:
         return {
             "family": queries.family_view(conn),
+            "family_sitdowns": queries.family_sitdowns(conn),
             "rows": queries.board(conn),
             "trades": get_registry().names("trades"),
             "fronts": get_registry().names("fronts"),
@@ -118,6 +119,15 @@ def lay_low(
 ) -> Response:
     with db(request) as conn:
         actions.set_lying_low(conn, on == "1", now=now == "1")
+    return back("/")
+
+
+@router.post("/family/sitdowns/{sitdown_id}")
+def answer_family_sitdown(
+    request: Request, sitdown_id: str, answer: Annotated[str, Form()]
+) -> Response:
+    with db(request) as conn:
+        actions.answer_family_sitdown(conn, sitdown_id, answer)
     return back("/")
 
 

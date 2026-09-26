@@ -62,3 +62,27 @@ def fake_registry() -> Registry:
     builtins = {k: dict(v) for k, v in BUILTINS.items()}
     builtins["fronts"]["github"] = "tests.fakes:FakeFront"
     return Registry(builtins=builtins)  # type: ignore[arg-type]
+
+
+class FakeChannel:
+    """A Wire channel that records instead of sending."""
+
+    name = "imessage"
+    sent: ClassVar[list[str]] = []
+    works: ClassVar[bool] = True
+
+    def __init__(self, *args: Any) -> None:
+        pass
+
+    def send(self, message: str, *, urgent: bool) -> bool:
+        if FakeChannel.works:
+            FakeChannel.sent.append(message)
+        return FakeChannel.works
+
+
+def wire_registry() -> Registry:
+    """The fake front and a fake iMessage channel."""
+    builtins = {k: dict(v) for k, v in BUILTINS.items()}
+    builtins["fronts"]["github"] = "tests.fakes:FakeFront"
+    builtins["wire_channels"] = {"imessage": "tests.fakes:FakeChannel"}
+    return Registry(builtins=builtins)  # type: ignore[arg-type]

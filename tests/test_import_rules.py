@@ -129,7 +129,13 @@ def test_llm_checker_catches_direct_and_transitive_imports(tmp_path: Path) -> No
     assert "clean.py" not in joined
 
 
+# The Wire's sender is a library the engine and Lookout use (§4); its channels are plugins.
+PLUGIN_EXEMPT = ("borgata.wire.sender",)
+
+
 def _in_plugin_package(name: str) -> bool:
+    if any(name == e or name.startswith(e + ".") for e in PLUGIN_EXEMPT):
+        return False
     return any(name == p or name.startswith(p + ".") for p in PLUGIN_PACKAGES)
 
 

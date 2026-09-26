@@ -288,3 +288,24 @@ def _live_racket(conn: sqlite3.Connection, racket_id: str) -> Racket:
     if racket.status == "archived":
         raise BooksError(f"racket {racket_id!r} is archived")
     return racket
+
+
+def answer_family_sitdown(conn: sqlite3.Connection, sitdown_id: str, answer: str) -> None:
+    """Don answers a family-level question; the Underboss agent reads it next tick."""
+    answer = answer.strip()
+    if not answer:
+        raise BooksError("the answer is empty")
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE family_sitdowns SET status = 'answered', answer = ?, answered_at = ? "
+            "WHERE id = ? AND status = 'open'",
+            (answer, now_iso(), sitdown_id),
+        )
+        if cur.rowcount != 1:
+            raise BooksError("no open family sit-down with that id")
+        ledger.write(conn, ACTOR, "family_sitdown_answered", detail={"id": sitdown_id})
+        whispers.add(conn, "family_sitdown_answered", payload={"id": sitdown_id})
+        conn.execute(
+            "INSERT INTO family (key, value) VALUES ('underboss_wake', 'don_answer') "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )

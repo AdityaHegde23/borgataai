@@ -29,6 +29,19 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_agent_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Engine tests must never start a real Consigliere or Underboss (they'd call a model).
+    Tests that want ticks inject their own spawners."""
+    from borgata.underboss.engine import loop
+
+    def refuse(settings: object, hit_id: str) -> int:
+        return 0
+
+    monkeypatch.setattr(loop, "spawn_consigliere", refuse)
+    monkeypatch.setattr(loop, "spawn_underboss", refuse)
+
+
 @pytest.fixture
 def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     conn = connect(tmp_path / "data" / "borgata.db")
@@ -142,7 +155,8 @@ def family(
         turf_root=tmp_path / "turf",
         migrations_dir=MIGRATIONS,
         claude_bin=str(FAKE_CLAUDE),
-        engine=EngineSettings(direct_dispatch=True),  # engine tests dispatch without a Consigliere
+        # Engine tests dispatch without a Consigliere and without the Underboss agent.
+        engine=EngineSettings(direct_dispatch=True, underboss_agent=False),
     )
     repo = make_repo()
     (repo / "README.md").write_text("demo\n")

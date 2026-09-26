@@ -40,6 +40,11 @@ stale_racket_h = 24
 direct_dispatch = false            # true: engine sends jobs itself, no Consigliere (D-007)
 consigliere_tick_h = 2             # scheduled Consigliere tick per blessed racket
 pr_poll_min = 10                   # how often open PRs are checked for merge/rejection
+underboss_agent = true             # false: the engine runs alone, templates only
+underboss_tick_h = 4
+underboss_crew = "local"
+morning_hour = 7                   # local time the Morning Word is due
+p1_word_s = 30                     # max wait for the agent's words before the template (D-016)
 upgrade_wait_min = 20              # P2–P4 local hit waiting this long may go to Claude (D-003)
 bank_close_at = 0.95               # seven-day utilization that closes the Bank (D-004)
 upgrade_ceiling = 0.70             # upgrades only below this utilization
@@ -55,3 +60,24 @@ sse_poll_s = 2.0                   # how often live pages check the ledger for c
 upload_max_mb = 50                 # per file dropped into a dossier's raw/
 tick_log_page_size = 50
 editor_url = "vscode://file{path}" # how path links open; {path} is the absolute path
+[wire]                             # the Wire (§8.6); P1 only, everything else is on the Books
+channels = ["imessage", "ntfy"]    # tried in order, each retried once; first success wins
+wake_channels = []                 # also rung for "wake me" P1s (DB, Omertà, Lookout): ["facetime"]
+imessage_to = ""                   # your phone number or Apple ID email (not a secret)
+ntfy_server = "https://ntfy.sh"    # the topic is a secret: keyring set borgata ntfy_topic
+dedupe_hours = 6
+send_timeout_s = 30
+
+[p1]                               # P1 rule thresholds (§8.6)
+disk_min_free_pct = 5.0            # disk nearly full: below this % ...
+disk_min_free_gb = 2.0             # ... or below this many GB free on the data dir's volume
+sitdown_open_hours = 4             # sit-down open on a P1 racket
+deadline_hours = 48                # P1 racket deadline at risk (once a day)
+denials_min = 5                    # permission denials in one hit = forbidden-action loop
+ledger_grace_s = 60                # re-scan the ledger this far behind the last evaluation
+
+[lookout]                          # watchdog for the Underboss heartbeat (separate daemon)
+stale_minutes = 5
+interval_s = 60
+expect_engine = true               # a missing heartbeat is a P1 too
+busy_timeout_s = 10

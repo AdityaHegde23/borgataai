@@ -158,3 +158,19 @@ def test_bank(settings: Settings, make_repo: MakeRepo) -> None:
     assert books.payloads("bank_changed") == [{"state": "closed"}, {"state": "open"}]
     assert len(books.ledger("bank_changed")) == 2
     assert books.post("/family/bank", {"state": "maybe"}).status_code == 400
+
+
+def test_family_sitdowns_on_home_and_answering(settings: Settings, make_repo: MakeRepo) -> None:
+    books: Books = make_books(settings, make_repo)
+    books.conn.execute(
+        "INSERT INTO family_sitdowns (id, question, options, created_at) "
+        "VALUES ('fs-1', 'Pause the P4 rackets?', '[\"yes\", \"no\"]', '2026-09-25T00:00:00Z')"
+    )
+    page = books.get("/")
+    assert "Pause the P4 rackets?" in page.text and "yes · no" in page.text
+    res = books.post("/family/sitdowns/fs-1", {"answer": "yes, until Friday"})
+    assert res.status_code == 303
+    row = books.conn.execute("SELECT status, answer FROM family_sitdowns").fetchone()
+    assert (row["status"], row["answer"]) == ("answered", "yes, until Friday")
+    assert books.whispers("family_sitdown_answered")
+    assert "Pause the P4 rackets?" not in books.get("/").text

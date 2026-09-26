@@ -7,10 +7,10 @@ another racket (CLAUDE.md isolation rule).
 from __future__ import annotations
 
 import sqlite3
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import cast
 
+from borgata.agentshell import Budget
 from borgata.config import Settings
 from borgata.dossier import racket_namespace
 from borgata.dossier.tools import DossierTools
@@ -18,25 +18,6 @@ from borgata.models import Racket
 from borgata.plugins.protocols import Trade
 from borgata.plugins.registry import Registry
 from borgata.vetting.omerta import OmertaError, scan_text
-
-
-@dataclass
-class Budget:
-    steps: int
-    tokens: int
-    seconds: float
-    used_steps: int = 0
-    used_tokens: int = 0
-    started: float = field(default_factory=time.monotonic)
-
-    def exhausted(self) -> str | None:
-        if self.used_steps >= self.steps:
-            return f"step budget ({self.steps}) used up"
-        if self.used_tokens >= self.tokens:
-            return f"token budget ({self.tokens}) used up"
-        if time.monotonic() - self.started >= self.seconds:
-            return f"time budget ({self.seconds:.0f}s) used up"
-        return None
 
 
 @dataclass

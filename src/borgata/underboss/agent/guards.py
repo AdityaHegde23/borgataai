@@ -1,0 +1,41 @@
+"""Underboss agent guards (§8.9), enforced in code inside the tools."""
+
+from __future__ import annotations
+
+from borgata.agentshell import Refusal
+from borgata.db import rackets as rackets_repo
+from borgata.models import Racket
+from borgata.underboss.agent.context import UnderbossContext
+from borgata.vetting.omerta import is_clean
+
+ORDER_CAP = 500
+MORNING_WORD_CAP = 4000
+P1_TEXT_CAP = 300
+QUESTION_CAP = 1000
+MAX_BOOST_H = 24
+
+
+def racket(ctx: UnderbossContext, racket_id: str) -> Racket:
+    r = rackets_repo.get(ctx.conn, racket_id)
+    if r is None or r.status == "archived":
+        raise Refusal(f"no racket {racket_id!r}")
+    return r
+
+
+def clean(text: str, what: str, cap: int) -> str:
+    if len(text) > cap:
+        raise Refusal(f"{what} is too long ({len(text)} chars, cap {cap})")
+    if not is_clean(text):
+        raise Refusal(f"{what} failed the Omertà secret scan (or it couldn't run)")
+    return text
+
+
+def not_dons_pause(ctx: UnderbossContext, racket_id: str) -> None:
+    """Don can override the Underboss, not the other way round."""
+    row = ctx.conn.execute(
+        "SELECT actor FROM ledger WHERE racket_id = ? AND action = 'racket_paused' "
+        "ORDER BY id DESC LIMIT 1",
+        (racket_id,),
+    ).fetchone()
+    if row and row["actor"] == "don":
+        raise Refusal("Don paused this racket; only he resumes it")
