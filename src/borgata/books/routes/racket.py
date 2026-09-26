@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
-from borgata.books import actions, queries, raw, wiki
+from borgata.books import actions, queries, raw, review, wiki
 from borgata.books.web import back, db, editor_link, render, settings_of
 from borgata.db import jobs as jobs_repo
 
@@ -26,6 +26,7 @@ def _live(request: Request, racket_id: str, page: int) -> dict[str, Any]:
             "racket": racket,
             "meta": queries.racket_meta(conn, racket_id),
             "jobs": jobs_repo.list_for_racket(conn, racket_id),
+            "board": queries.racket_board(conn, racket_id),
             "hits": queries.recent_hits(conn, racket_id),
             "sitdown_count": len(queries.open_sitdowns(conn, racket_id)),
             "ticks": ticks,
@@ -47,9 +48,15 @@ def racket_page(
             sitdowns=queries.open_sitdowns(conn, racket_id),
             lint=queries.lint_findings(conn, racket_id),
         )
+    raw_files = raw.list_raw(racket.dossier_path)
+    pages = wiki.list_pages(racket.dossier_path)
+    real_raw = [f for f in raw_files if f.name != "README.md"]
+    real_pages = [p for p in pages if p not in ("index", "log")]
+    with db(request) as conn:
+        ctx["setup"] = queries.setup_checklist(conn, racket, len(real_raw), len(real_pages))
     ctx.update(
-        raw_files=raw.list_raw(racket.dossier_path),
-        pages=wiki.list_pages(racket.dossier_path),
+        raw_files=raw_files,
+        pages=pages,
         links={
             "racket": editor_link(settings, racket.racket_path),
             "dossier": editor_link(settings, racket.dossier_path),
@@ -57,6 +64,61 @@ def racket_page(
         upload_max_mb=settings.books.upload_max_mb,
     )
     return render(request, "racket.html", ctx)
+
+
+@router.post("/open-folder")
+def open_folder(request: Request, racket_id: str, which: Annotated[str, Form()]) -> Response:
+    """Open the racket's dossier folder (raw/ or wiki/) or its repo in Finder."""
+    import subprocess
+
+    with db(request) as conn:
+        racket = actions.get_racket(conn, racket_id)
+    target = {
+        "raw": racket.dossier_path / "raw",
+        "wiki": racket.dossier_path / "wiki",
+        "repo": racket.racket_path,
+    }.get(which)
+    if target is None or not target.exists():
+        raise actions.BooksError("nothing to open")
+    subprocess.run(["open", str(target)], check=False, timeout=10)
+    return back(f"/r/{racket_id}")
+
+
+@router.get("/review/{job_id}", response_class=HTMLResponse)
+def review_page(request: Request, racket_id: str, job_id: str) -> Response:
+    """A local review: the job branch's commits and diff, with Merge and Send back."""
+    with db(request) as conn:
+        racket = actions.get_racket(conn, racket_id)
+        job = conn.execute(
+            "SELECT * FROM jobs WHERE id = ? AND racket_id = ?", (job_id, racket_id)
+        ).fetchone()
+    if job is None or not str(job["pr_url"] or "").startswith("local://"):
+        raise actions.BooksError("no local review for that job")
+    return render(
+        request, "review.html", {"racket": racket, "job": job, "review": review.load(job["pr_url"])}
+    )
+
+
+@router.post("/review/{job_id}/merge")
+def review_merge(request: Request, racket_id: str, job_id: str) -> Response:
+    with db(request) as conn:
+        job = conn.execute(
+            "SELECT pr_url FROM jobs WHERE id = ? AND racket_id = ?", (job_id, racket_id)
+        ).fetchone()
+        if job is None or not str(job["pr_url"] or "").startswith("local://"):
+            raise actions.BooksError("no local review for that job")
+        review.merge(job["pr_url"])
+        actions.local_review_decision(conn, racket_id, job_id, merged=True)
+    return back(f"/r/{racket_id}")
+
+
+@router.post("/review/{job_id}/send-back")
+def review_send_back(
+    request: Request, racket_id: str, job_id: str, feedback: Annotated[str, Form()]
+) -> Response:
+    with db(request) as conn:
+        actions.local_review_decision(conn, racket_id, job_id, merged=False, feedback=feedback)
+    return back(f"/r/{racket_id}")
 
 
 @router.get("/fragments/live", response_class=HTMLResponse)

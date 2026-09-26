@@ -1,8 +1,9 @@
 <section class="panel add-racket" id="add-racket">
   <form method="post" action="/rackets/survey" class="pathbox">
     <label for="path"><strong>Add racket</strong></label>
-    <input id="path" name="path" type="text" required placeholder="/path/to/repo (git root)"
+    <input id="path" name="path" type="text" required placeholder="/path/to/project folder"
            value="{{ add_path or '' }}" autocomplete="off">
+    <button type="button" onclick="borgataBrowse()">Browse…</button>
     <button>Survey</button>
   </form>
   {% if add_problems %}
@@ -34,7 +35,46 @@
         </label>
         <label>Base branch <input name="base_branch" value="{{ draft.base_branch }}" required></label>
       </div>
+      {% if draft.needs_git %}
+      <label class="check"><input type="checkbox" name="init_git" checked>
+        Initialise git here (needed so agents can work on isolated branches)</label>
+      {% endif %}
+      <label class="check"><input type="checkbox" name="start_now" checked>
+        Start now: bless it and build its knowledge base</label>
       <button class="primary">Enlist</button>
     </form>
   {% endif %}
 </section>
+
+<dialog id="browser">
+  <p class="mono small" id="browser-path"></p>
+  <ul id="browser-list"></ul>
+  <button type="button" onclick="borgataPick()">Use this folder</button>
+  <button type="button" onclick="document.getElementById('browser').close()">Cancel</button>
+</dialog>
+<script>
+let borgataCurrent = "";
+async function borgataBrowse(path) {
+  const res = await fetch("/browse.json?path=" + encodeURIComponent(path || ""));
+  const data = await res.json();
+  borgataCurrent = data.path;
+  document.getElementById("browser-path").textContent = data.path;
+  const list = document.getElementById("browser-list");
+  list.replaceChildren();
+  const add = (label, target) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = "#"; a.textContent = label;
+    a.onclick = (e) => { e.preventDefault(); borgataBrowse(target); };
+    li.append(a); list.append(li);
+  };
+  if (data.parent) add("..", data.parent);
+  for (const d of data.dirs) add(d.name + (d.is_git ? "  (git)" : ""), d.path);
+  const dlg = document.getElementById("browser");
+  if (!dlg.open) dlg.showModal();
+}
+function borgataPick() {
+  document.getElementById("path").value = borgataCurrent;
+  document.getElementById("browser").close();
+}
+</script>

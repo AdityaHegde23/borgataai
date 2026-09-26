@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
 
-from borgata.books import actions, queries
+from borgata.books import actions, folders, queries
 from borgata.books.web import back, db, render, settings_of
 from borgata.plugins.registry import get_registry
 from borgata.recruiter import Draft, EnlistError, enlist, survey
@@ -66,8 +66,14 @@ def enlist_racket(
     trade: Annotated[str, Form()],
     front: Annotated[str, Form()],
     base_branch: Annotated[str, Form()],
+    init_git: Annotated[str | None, Form()] = None,
+    start_now: Annotated[str | None, Form()] = None,
 ) -> Response:
-    """Confirm the draft: re-survey (the draft may carry a manifest), apply Don's edits, enlist."""
+    """Confirm the draft: re-survey (the draft may carry a manifest), apply Don's edits, enlist.
+
+    `init_git`: a plain folder gets git set up (Don's explicit choice). `start_now`: bless it
+    straight away so the Consigliere starts onboarding (building the wiki) on its next tick.
+    """
     form = {
         "racket_path": racket_path,
         "id": racket_id.strip(),
@@ -84,7 +90,11 @@ def enlist_racket(
         form["from_manifest"] = draft.from_manifest
         _apply_form(draft, form)
         with db(request) as conn:
-            racket = enlist(conn, draft, get_registry(), settings.dossiers_root)
+            racket = enlist(
+                conn, draft, get_registry(), settings.dossiers_root, init_git=bool(init_git)
+            )
+            if start_now:
+                actions.start_racket(conn, racket.id)
     except EnlistError as exc:
         ctx = _home(request, add_path=racket_path, draft=form, add_problems=exc.problems)
         return render(request, "home.html", ctx, status_code=400)
@@ -95,6 +105,7 @@ def _draft_form(draft: Draft) -> dict[str, Any]:
     f = draft.fields
     return {
         "racket_path": str(draft.racket_path),
+        "needs_git": draft.needs_git,
         "id": f.get("id", ""),
         "name": f.get("name", ""),
         "trade": f.get("trade", "generic"),
@@ -130,6 +141,15 @@ def answer_family_sitdown(
     with db(request) as conn:
         actions.answer_family_sitdown(conn, sitdown_id, answer)
     return back("/")
+
+
+@router.get("/browse.json")
+def browse(request: Request, path: str = "") -> Response:
+    """Folder picker for Add racket: directories under Don's home only (browsers can't
+    hand a local path to a page)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(folders.listing(path))
 
 
 @router.post("/ask")

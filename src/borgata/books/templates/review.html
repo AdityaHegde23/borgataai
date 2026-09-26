@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Review {{ job.title }}{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>Review: {{ job.title }}</h2>
+  <p class="small muted"><a href="/r/{{ racket.id }}">{{ racket.name }}</a> · branch
+    <span class="mono">{{ review.branch }}</span> → <span class="mono">{{ review.base }}</span></p>
+  <h3>Commits</h3>
+  <ul class="mono small">{% for c in review.commits %}<li>{{ c }}</li>{% else %}<li>none</li>{% endfor %}</ul>
+  <pre class="log">{{ review.stat }}</pre>
+  <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/merge"
+        onsubmit="return confirm('Merge into {{ review.base }}?')">
+    <button class="primary">Merge into {{ review.base }}</button>
+  </form>
+  <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/send-back">
+    <textarea name="feedback" required placeholder="What should change?"></textarea>
+    <button>Send back</button>
+  </form>
+</section>
+<section class="panel">
+  <h2>Diff</h2>
+  <pre class="log diff">{{ review.diff }}</pre>
+  {% if review.truncated %}<p class="muted small">Diff truncated.</p>{% endif %}
+</section>
+{% endblock %}

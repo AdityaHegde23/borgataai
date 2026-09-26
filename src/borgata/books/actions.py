@@ -333,3 +333,63 @@ def ask_underboss(conn: sqlite3.Connection, question: str) -> str:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         )
     return qid
+
+
+def start_racket(conn: sqlite3.Connection, racket_id: str) -> None:
+    """'Start now' on Add racket: bless it (Don's explicit choice), create the onboarding job
+    and wake its Consigliere so it starts learning the racket right away."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE rackets SET blessed = 1, updated_at = ? WHERE id = ?", (now_iso(), racket_id)
+        )
+        ledger.write(
+            conn, ACTOR, "racket_blessed", racket_id=racket_id, detail={"via": "start now"}
+        )
+        onboarding_job(conn, racket_id)
+        conn.execute(
+            "INSERT INTO family (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (f"consigliere_wake:{racket_id}", now_iso()),
+        )
+
+
+def local_review_decision(
+    conn: sqlite3.Connection, racket_id: str, job_id: str, *, merged: bool, feedback: str = ""
+) -> None:
+    """Record Don's decision on a local review: merged → done; sent back → ready + feedback."""
+    job = conn.execute(
+        "SELECT * FROM jobs WHERE id = ? AND racket_id = ?", (job_id, racket_id)
+    ).fetchone()
+    if job is None or job["status"] != "in_review":
+        raise BooksError("that job isn't waiting for review")
+    with transaction(conn):
+        if merged:
+            conn.execute(
+                "UPDATE jobs SET status='done', done_at=?, updated_at=? WHERE id=?",
+                (now_iso(), now_iso(), job_id),
+            )
+            conn.execute(
+                "UPDATE rackets SET last_progress_at = ? WHERE id = ?", (now_iso(), racket_id)
+            )
+            ledger.write(
+                conn,
+                ACTOR,
+                "pr_merged",
+                racket_id=racket_id,
+                job_id=job_id,
+                detail={"url": job["pr_url"], "by": "don"},
+            )
+            whispers.add(conn, "pr_merged", racket_id=racket_id, job_id=job_id)
+        else:
+            if not feedback.strip():
+                raise BooksError("say what should change")
+            conn.execute(
+                "UPDATE jobs SET status='ready', updated_at=? WHERE id=?", (now_iso(), job_id)
+            )
+            conn.execute(
+                "INSERT INTO family (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"pr_feedback:{job_id}", feedback.strip()[:4000]),
+            )
+            ledger.write(conn, ACTOR, "pr_sent_back", racket_id=racket_id, job_id=job_id)
+            whispers.add(conn, "pr_rejected", racket_id=racket_id, job_id=job_id)

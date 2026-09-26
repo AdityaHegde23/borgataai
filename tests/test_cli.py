@@ -61,7 +61,7 @@ def test_phase0_flow(make_repo: MakeRepo) -> None:
 
 
 def test_enlist_prompts_for_missing_front_and_confirms(make_repo: MakeRepo) -> None:
-    repo = make_repo("beta", remote=None)
+    repo = make_repo("beta", remote="https://gitlab.example.com/me/x.git")
     _run("db", "migrate")
     code, out = _run("enlist", str(repo), "--id", "b", stdin="azure_devops\ny\n")
     assert code == 0, out
@@ -71,7 +71,7 @@ def test_enlist_prompts_for_missing_front_and_confirms(make_repo: MakeRepo) -> N
 
 
 def test_enlist_with_yes_needs_a_front(make_repo: MakeRepo) -> None:
-    repo = make_repo("gamma", remote=None)
+    repo = make_repo("gamma", remote="https://gitlab.example.com/me/x.git")
     _run("db", "migrate")
     code, out = _run("enlist", str(repo), "--yes")
     assert code == 1 and "--front is required" in out
