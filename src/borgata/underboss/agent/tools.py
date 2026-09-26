@@ -260,6 +260,30 @@ def word_p1(ctx: UnderbossContext, a: WordP1) -> str:
     return "worded; the engine sends it"
 
 
+class AnswerDon(BaseModel):
+    question_id: str
+    text: str = Field(max_length=guards.ANSWER_CAP)
+
+
+def answer_don(ctx: UnderbossContext, a: AnswerDon) -> str:
+    """Answer one of Don's questions from the Books. Only what you can see: kick-ups, the
+    Books' state and your dossier — never racket internals."""
+    row = ctx.conn.execute("SELECT status FROM questions WHERE id = ?", (a.question_id,)).fetchone()
+    if row is None:
+        raise guards.Refusal(f"no question {a.question_id!r}")
+    if row["status"] != "open":
+        raise guards.Refusal("that question is already answered")
+    guards.clean(ctx, a.text, "answer", guards.ANSWER_CAP)
+    with transaction(ctx.conn):
+        ctx.conn.execute(
+            "UPDATE questions SET answer = ?, status = 'answered', answered_by = ?, "
+            "answered_at = ? WHERE id = ?",
+            (a.text, ctx.actor, now_iso(), a.question_id),
+        )
+        ledger.write(ctx.conn, ctx.actor, "question_answered", detail={"id": a.question_id})
+    return "answered"
+
+
 class EndTick(BaseModel):
     summary: str = Field(max_length=500)
 
@@ -289,6 +313,7 @@ ALL = [
     ),
     Tool("write_morning_word", "Publish today's Morning Word.", Text, write_morning_word),
     Tool("word_p1", "Word a P1 the engine is about to send.", WordP1, word_p1),
+    Tool("answer_don", "Answer one of Don's questions from the Books.", AnswerDon, answer_don),
     Tool("end_tick", "Finish this tick.", EndTick, end_tick),
 ]
 BY_NAME = {t.name: t for t in ALL}

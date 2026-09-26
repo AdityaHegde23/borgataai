@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Hit {{ hit.id }}{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>Hit <span class="mono">{{ hit.id }}</span>
+    <span class="status h-{{ hit.status }}">{{ hit.status }}</span></h2>
+  <p class="small">
+    {{ hit.role }}{% if hit.racket_id %} · <a href="/r/{{ hit.racket_id }}">{{ hit.racket_id }}</a>{% endif %}
+    {% if job %} · job {{ job.title }}{% endif %}
+    · {{ hit.crew or "–" }} ({{ hit.model }})
+    · started {{ hit.started_at | ts }}{% if hit.ended_at %} · ended {{ hit.ended_at | ts }}{% endif %}
+  </p>
+  <p class="small muted">
+    {% if hit.exit_reason %}{{ hit.exit_reason }} · {% endif %}
+    tokens {{ hit.input_tokens or 0 }}/{{ hit.output_tokens or 0 }}
+    {% if hit.cost_usd %}· ${{ "%.2f" | format(hit.cost_usd) }}{% endif %}
+    {% if job and job.pr_url %}· <a href="{{ job.pr_url | web_url }}" rel="noopener" target="_blank">PR</a>{% endif %}
+  </p>
+  {% if result.structured %}
+  <p><strong>{{ result.structured.status }}:</strong> {{ result.structured.summary }}</p>
+  {% if result.structured.learnings %}<ul class="small">{% for l in result.structured.learnings %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+  {% endif %}
+  {% if result.vetting %}
+  <details><summary>Vetting: {{ "passed" if result.vetting.passed else "failed" }}</summary>
+    <pre class="log">{{ result.vetting.summary }}</pre></details>
+  {% endif %}
+</section>
+{% include "_hit_log.html" %}
+{% endblock %}

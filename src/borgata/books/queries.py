@@ -265,3 +265,13 @@ def family_sitdowns(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         "WHERE status = 'open' ORDER BY created_at"
     ).fetchall()
     return [{**dict(r), "options": json.loads(r["options"] or "[]")} for r in rows]
+
+
+def questions(conn: sqlite3.Connection, limit: int = 5) -> list[dict[str, Any]]:
+    """Don's latest questions to the Underboss, newest first, with answers when ready."""
+    rows = conn.execute(
+        "SELECT id, question, answer, status, answered_by, created_at, answered_at "
+        "FROM questions ORDER BY created_at DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(r) for r in rows]

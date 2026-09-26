@@ -28,6 +28,16 @@
 </section>
 {% endif %}
 
+<section class="panel ask">
+  <h2>Ask the Underboss</h2>
+  <form method="post" action="/ask">
+    <textarea name="question" required maxlength="2000"
+      placeholder="What's going on? Why is the tea shop stuck? What got done today?"></textarea>
+    <button type="submit">Ask</button>
+  </form>
+  {% include "_questions.html" %}
+</section>
+
 {% include "_add_racket.html" %}
 
 {% include "_board.html" %}

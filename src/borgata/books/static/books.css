@@ -207,3 +207,15 @@ a.missing, a.wikilink.missing { color: var(--warn); border-bottom: 1px dashed cu
   .home-top, .racket-grid, .columns { grid-template-columns: 1fr; }
   .column + .column { border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* hit log (#55) */
+.hitlog { list-style: none; padding: 0; margin: 0; }
+.hitlog .entry { border-left: 3px solid var(--line); padding: .25rem .6rem; margin: .35rem 0; }
+.hitlog .e-tool { border-color: #6b8afd; }
+.hitlog .e-error { border-color: #d9534f; }
+.hitlog .e-done { border-color: #3fa66b; }
+.hitlog .e-text { border-color: #b58b2a; }
+pre.log { white-space: pre-wrap; word-break: break-word; max-height: 22rem; overflow: auto;
+          font-size: .8rem; margin: .25rem 0; }
+.ask textarea { width: 100%; min-height: 3rem; }
+.qa { border-top: 1px solid var(--line); padding: .4rem 0; }

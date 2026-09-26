@@ -80,6 +80,16 @@ def brief(ctx: UnderbossContext) -> str:
             alert = json.loads(row["value"])
             lines.append(f"- {row['key'].removeprefix('p1_pending:')}: {alert.get('text')}")
         lines.append("")
+    questions = ctx.conn.execute(
+        "SELECT id, question FROM questions WHERE status = 'open' ORDER BY created_at"
+    ).fetchall()
+    if questions:
+        lines.append(
+            "Don asked (answer each with answer_don; use roll_call and read_kickups; "
+            "say plainly what you don't know):"
+        )
+        lines += [f"- {q['id']}: {q['question']}" for q in questions]
+        lines.append("")
     if morning_due(ctx, now):
         lines += ["The Morning Word is due. Starting point:", template(ctx.conn, now), ""]
     kicks = ctx.conn.execute(
@@ -121,10 +131,16 @@ def morning_due(ctx: UnderbossContext, now: datetime) -> bool:
 
 
 def fallback(ctx: UnderbossContext) -> str:
-    """Model down or garbage: templated Morning Word if due; no orders (§8.9)."""
+    """Model down or garbage: templated Morning Word if due, and Don's open questions get
+    the family status from the same template; no orders (§8.9)."""
     now = datetime.now(UTC)
+    answered = _answer_questions_from_template(ctx, now)
     if not morning_due(ctx, now):
-        return "nothing to do without a model"
+        return (
+            f"answered {answered} questions from templates"
+            if answered
+            else ("nothing to do without a model")
+        )
     with transaction(ctx.conn):
         family.put_json(
             ctx.conn,
@@ -133,6 +149,29 @@ def fallback(ctx: UnderbossContext) -> str:
         )
         ledger.write(ctx.conn, ctx.actor, "morning_word_written", detail={"by": "template"})
     return "templated Morning Word published"
+
+
+def _answer_questions_from_template(ctx: UnderbossContext, now: datetime) -> int:
+    rows = ctx.conn.execute("SELECT id FROM questions WHERE status = 'open'").fetchall()
+    if not rows:
+        return 0
+    status = template(ctx.conn, now)
+    with transaction(ctx.conn):
+        for row in rows:
+            ctx.conn.execute(
+                "UPDATE questions SET answer = ?, status = 'answered', answered_by = 'template', "
+                "answered_at = ? WHERE id = ?",
+                (
+                    "The Underboss's model is unavailable right now. Here is where the family "
+                    f"stands:\n\n{status}",
+                    now_iso(),
+                    row["id"],
+                ),
+            )
+        ledger.write(
+            ctx.conn, ctx.actor, "questions_answered_by_template", detail={"count": len(rows)}
+        )
+    return len(rows)
 
 
 def _wrap_up(ctx: UnderbossContext, state: TickState) -> None:
