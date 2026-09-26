@@ -2,7 +2,7 @@
 name = "borgata"
 version = "0.1.0"
 description = "Borgata — local multi-agent orchestration system"
-readme = { text = "Borgata. See docs/PROJECT.md.", content-type = "text/plain" }
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2",

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from borgata import omerta_watch
 from borgata.agentshell import Refusal
 from borgata.db import rackets as rackets_repo
 from borgata.models import Racket
 from borgata.underboss.agent.context import UnderbossContext
-from borgata.vetting.omerta import is_clean
 
 ORDER_CAP = 500
 MORNING_WORD_CAP = 4000
@@ -22,11 +22,12 @@ def racket(ctx: UnderbossContext, racket_id: str) -> Racket:
     return r
 
 
-def clean(text: str, what: str, cap: int) -> str:
+def clean(ctx: UnderbossContext, text: str, what: str, cap: int) -> str:
     if len(text) > cap:
         raise Refusal(f"{what} is too long ({len(text)} chars, cap {cap})")
-    if not is_clean(text):
-        raise Refusal(f"{what} failed the Omertà secret scan (or it couldn't run)")
+    problem = omerta_watch.check(ctx.conn, text, actor=ctx.actor, where=what)
+    if problem:
+        raise Refusal(f"{what} refused: {problem}")
     return text
 
 

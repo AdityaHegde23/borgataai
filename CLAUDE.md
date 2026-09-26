@@ -6,7 +6,7 @@ Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. an ADF + 
 
 ## Current phase
 
-Phase 0 — Foundation (see `docs/PROJECT.md` §17). Don't build ahead of the current phase.
+All phases (0–8, `docs/PROJECT.md` §17) are built and in review as stacked PRs. New work: file an issue first, keep to the spec, record decisions in `docs/DECISIONS.md`.
 
 ## Hard rules
 
@@ -58,6 +58,7 @@ uv run borgata wire test [--channel NAME]   # really sends a test message
 uv run borgata lookout run [--once]       # the watchdog
 uv run borgata old-jobs index|search <racket>   # similar past work (§12)
 uv run borgata associates list
+uv run borgata bench run <cases.yaml> [--configs a,b]   # replay benchmark report
 uv run borgata consigliere tick <racket> [--fallback]   # one tick by hand
 uv run borgata books serve [--port 8765]   # the Books on 127.0.0.1
 uv run borgata lay-low [--now|--off]   # global pause (--now kills running hits)

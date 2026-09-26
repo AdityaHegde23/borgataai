@@ -146,7 +146,7 @@ class SendOrder(BaseModel):
 def send_order(ctx: UnderbossContext, a: SendOrder) -> str:
     """An order for one Consigliere, shown in its next muster (and it wakes up)."""
     r = guards.racket(ctx, a.racket_id)
-    guards.clean(a.text, "order", guards.ORDER_CAP)
+    guards.clean(ctx, a.text, "order", guards.ORDER_CAP)
     key = f"orders:{r.id}"
     with transaction(ctx.conn):
         orders = family.get_json(ctx.conn, key) or []
@@ -182,7 +182,7 @@ class PauseArgs(BaseModel):
 
 def pause_racket(ctx: UnderbossContext, a: PauseArgs) -> str:
     r = guards.racket(ctx, a.racket_id)
-    guards.clean(a.reason, "reason", 300)
+    guards.clean(ctx, a.reason, "reason", 300)
     if r.status != "active" or not control.set_paused(ctx.conn, r.id, True, actor=ctx.actor):
         raise guards.Refusal(f"{r.id} is {r.status}; only active rackets can be paused")
     return f"paused {r.id}"
@@ -220,7 +220,7 @@ class FamilySitdown(BaseModel):
 
 
 def raise_family_sitdown(ctx: UnderbossContext, a: FamilySitdown) -> str:
-    guards.clean(a.question + "\n" + "\n".join(a.options), "sit-down", guards.QUESTION_CAP * 2)
+    guards.clean(ctx, a.question + "\n" + "\n".join(a.options), "sit-down", guards.QUESTION_CAP * 2)
     sitdown_id = "fs-" + uuid.uuid4().hex[:10]
     with transaction(ctx.conn):
         ctx.conn.execute(
@@ -237,7 +237,7 @@ class Text(BaseModel):
 
 
 def write_morning_word(ctx: UnderbossContext, a: Text) -> str:
-    guards.clean(a.text, "Morning Word", guards.MORNING_WORD_CAP)
+    guards.clean(ctx, a.text, "Morning Word", guards.MORNING_WORD_CAP)
     with transaction(ctx.conn):
         family.put_json(ctx.conn, MORNING_KEY, {"text": a.text, "at": now_iso(), "by": "agent"})
         ledger.write(ctx.conn, ctx.actor, "morning_word_written")
@@ -253,7 +253,7 @@ def word_p1(ctx: UnderbossContext, a: WordP1) -> str:
     """Fill the text of a P1 the engine already fired. Can't create, suppress or delay one."""
     if family.get(ctx.conn, f"p1_pending:{a.dedupe_key}") is None:
         raise guards.Refusal("no P1 is waiting for words under that key")
-    guards.clean(a.text, "P1 text", guards.P1_TEXT_CAP)
+    guards.clean(ctx, a.text, "P1 text", guards.P1_TEXT_CAP)
     with transaction(ctx.conn):
         family.put(ctx.conn, f"p1_text:{a.dedupe_key}", a.text)
         ledger.write(ctx.conn, ctx.actor, "p1_worded", detail={"key": a.dedupe_key})

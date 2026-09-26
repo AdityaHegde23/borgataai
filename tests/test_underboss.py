@@ -320,3 +320,44 @@ def test_engine_wakes_the_underboss_for_the_right_reasons(family: Family) -> Non
     assert engine.tick(family.db).boss == []  # not due again
     _critical_failed_on_claude(family)
     assert engine.tick(family.db).boss != []  # a P1 needs words
+
+
+def test_a_secret_in_agent_writing_raises_an_omerta_p1(family: Family) -> None:
+    """§8.6: a secret in a contract, dossier or kick-up is refused AND fires a P1."""
+    from borgata.consigliere.runner import run_tick as consigliere_tick
+    from tests.vetting_fixtures import FAKE_KEY
+
+    job = family.job()
+    with transaction(family.db):
+        hit_id = hits_repo.create(
+            family.db,
+            role="consigliere",
+            model="scripted",
+            racket_id="demo",
+            job_id=None,
+            crew="local",
+        )
+        hits_repo.claim_start(family.db, hit_id)
+    secret = f"aws_access_key_id = {FAKE_KEY}"
+    consigliere_tick(
+        family.db,
+        family.settings,
+        REG,
+        hit_id,
+        model=Script(
+            call("send_capo", job_id=job.id, contract=f"Deploy with\n{secret}\n"),
+            call(
+                "update_page",
+                page="creds",
+                content=f"# Creds\n\n{secret}\n",
+                sources=["raw/x"],
+                kind="gotcha",
+                summary="creds",
+            ),
+            call("end_tick", summary="s"),
+        ),
+    )
+    rows = family.db.execute("SELECT detail FROM ledger WHERE action = 'omerta_finding'").fetchall()
+    assert len(rows) == 2 and all(FAKE_KEY not in r["detail"] for r in rows)
+    _tick_twice(family)
+    assert any("Omert" in m or "secret" in m.lower() for m in FakeChannel.sent)

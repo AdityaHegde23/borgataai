@@ -1,6 +1,6 @@
 # Borgata — Local Multi-Agent Orchestration System
 
-> **Status:** Design draft, build starting at Phase 0.
+> **Status:** Phases 0–8 built (2026-09-25) and waiting for Don's review as stacked PRs #30 → #36 → #41 → #42 → #43 → #44 → #45 → #46 → Phase 8. Decisions taken without Don: `docs/DECISIONS.md`.
 > **Owner:** Don.
 > **This file is the source of truth** for architecture and decisions. `CLAUDE.md` holds the short working rules and points here. When a decision changes, update this file in the same change.
 >
@@ -1049,6 +1049,8 @@ Any racket with a history of completed jobs provides ground truth.
 
 Output: `bench/reports/<date>.md` with a table per job and totals.
 
+Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,borgata_local]`. Cases file format and configurations: `src/borgata/bench/cases.py`; design: D-020.
+
 ---
 
 ## 19. Open questions and things to verify
@@ -1057,6 +1059,7 @@ Output: `bench/reports/<date>.md` with a table per job and totals.
 - [x] Headless result shape (Claude Code 2.1.282): `--json-schema` works on the local crew too (`structured_output`); `total_cost_usd` is an estimate for local models (`costBasis: unknown`), so the local crew reports 0.
 - Data point 2026-09-24: a dev job delegated to `qwen3.8:27b` (two CLI commands + tests) ran 14 turns / 9 min and died on `response exceeded the 32000 output token maximum` with no changes. Claude Code reported `subtype: success` with `is_error: true`, so the dispatcher treats a hit as succeeded only with `is_error` false and a structured result.
 - Phase 1 acceptance 2026-09-24, same one-line fix on both crews: Claude (`opus`) 20 s, 96k input tokens, $0.20; local (`qwen3.8:27b`) 12 min, 170k input tokens, $0. Both committed the fix with a structured result. The default 45-min wall clock suits local hits; parallel local hits will be prompt-processing bound (§6.2).
+- First real replay 2026-09-25 (`bench/reports/`, job: add `job add`/`job list` CLI): plain local 1634 s vetted; plain Claude 104 s vetted, $0.49; Borgata with Qwen as Consigliere 1503 s → PR, vetting passed, wrote a dossier page; Borgata fallback 1325 s → PR. All local runs $0. Convention match was low (4–12%) because the real commit also touched unrelated files; prefer single-purpose commits as cases.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
 - [ ] Real memory headroom: `num_ctx` and `NUM_PARALLEL` for `qwen3.8:27b` with 2 concurrent local hits plus agent ticks.

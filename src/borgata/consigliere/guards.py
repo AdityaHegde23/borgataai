@@ -10,6 +10,7 @@ import re
 from pathlib import PurePosixPath
 from typing import cast
 
+from borgata import omerta_watch
 from borgata.capo import crew_floor, escalation
 from borgata.consigliere.context import TickContext
 from borgata.db import jobs as jobs_repo
@@ -71,11 +72,14 @@ def attempts_left(ctx: TickContext, job: Job) -> None:
         raise GuardError(f"job has had {job.attempts} attempts; mark_blocked or ask Don")
 
 
-def clean_text(text: str, what: str, cap: int) -> str:
+def clean_text(ctx: TickContext, text: str, what: str, cap: int) -> str:
     if len(text) > cap:
         raise GuardError(f"{what} is too long ({len(text)} chars, cap {cap})")
-    if not is_clean(text):
-        raise GuardError(f"{what} failed the Omertà secret scan (or it couldn't run)")
+    problem = omerta_watch.check(
+        ctx.conn, text, actor=ctx.actor, where=what, racket_id=ctx.racket.id
+    )
+    if problem:
+        raise GuardError(f"{what} refused: {problem}")
     return text
 
 

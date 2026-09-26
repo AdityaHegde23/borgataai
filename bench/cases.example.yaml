@@ -1,0 +1,21 @@
+# Example replay benchmark (docs/PROJECT.md §18), on Borgata's own history.
+# Run:  uv run borgata bench run bench/cases.example.yaml --configs plain_local,borgata_local
+# Pick 5–10 real past jobs of different kinds; `before` is the commit before the change,
+# `change` is the real change (used to score convention match).
+repo: ..
+trade: python
+base_branch: main
+vetting:
+  - {name: tests, cmd: "uv run pytest -q -x tests/test_jobs_repo.py"}
+configurations: [plain_local, plain_claude, borgata_local, borgata_fallback]
+max_ticks: 12
+cases:
+  - id: job-cli
+    kind: feature
+    before: c0e35eb        # after the jobs repository existed
+    change: 852fa1f        # feat(cli): job add and job list
+    title: Add `borgata job add` and `borgata job list`
+    description: |
+      Don needs to add jobs from the CLI until the Books exist: `borgata job add <racket>
+      <title> [--description] [--priority 1..5] [--critical]` (source don, ledger row,
+      whisper job_added) and `borgata job list <racket> [--status]` as a table.
