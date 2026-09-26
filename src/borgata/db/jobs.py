@@ -95,9 +95,13 @@ def set_status(conn: sqlite3.Connection, job_id: str, status: JobStatus) -> None
     )
 
 
-def record_attempt(conn: sqlite3.Connection, job_id: str, crew: str, branch: str) -> None:
+def record_attempt(
+    conn: sqlite3.Connection, job_id: str, crew: str, branch: str, *, counts: bool = True
+) -> None:
+    """Note which crew and branch worked the job; `counts=False` for hits lost to a reboot or
+    a lay-low kill, which aren't the Capo's fault."""
     conn.execute(
-        "UPDATE jobs SET attempts = attempts + 1, crew_used = ?, branch = ?, updated_at = ? "
-        "WHERE id = ?",
-        (crew, branch, now_iso(), job_id),
+        "UPDATE jobs SET attempts = attempts + ?, crew_used = ?, branch = ?, updated_at = ?, "
+        "claimed_by = NULL WHERE id = ?",
+        (1 if counts else 0, crew, branch, now_iso(), job_id),
     )

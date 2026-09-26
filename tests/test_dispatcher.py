@@ -3,77 +3,18 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from borgata.capo import dispatcher
 from borgata.capo.dispatcher import DispatchError, send_capo
-from borgata.config import Settings
 from borgata.db import hits as hits_repo
 from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
-from borgata.models import Job
 from borgata.plugins.registry import get_registry
-from borgata.recruiter import enlist, survey
-from tests.conftest import MIGRATIONS, REPO_ROOT, MakeRepo
-
-FAKE = Path(__file__).parent / "fixtures" / "fake_claude.py"
-
-
-@dataclass
-class Family:
-    db: sqlite3.Connection
-    settings: Settings
-    repo: Path
-    home: Path
-
-    def job(self, **kw: Any) -> Job:
-        return jobs_repo.create(self.db, "demo", "Add capo output", **kw)
-
-    def mode(self, mode: str) -> None:
-        (self.home / ".fake-claude" / "mode").write_text(mode)
-
-    def calls(self) -> list[dict[str, Any]]:
-        path = self.home / ".fake-claude" / "calls.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()]
-
-    def send(self, job: Job, crew: str = "local") -> dispatcher.Outcome:
-        return send_capo(self.db, self.settings, get_registry(), job.id, crew)  # type: ignore[arg-type]
-
-
-@pytest.fixture
-def family(
-    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo, monkeypatch: pytest.MonkeyPatch
-) -> Family:
-    home = tmp_path / "home"
-    (home / ".fake-claude").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    # Secrets in Borgata's own environment must never reach a hit.
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-leak")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://leak")
-    monkeypatch.setenv("GH_TOKEN", "ghp_leak")
-    settings = Settings(
-        home=REPO_ROOT,
-        data_dir=tmp_path / "data",
-        dossiers_root=tmp_path / "dossiers",
-        turf_root=tmp_path / "turf",
-        migrations_dir=MIGRATIONS,
-        claude_bin=str(FAKE),
-    )
-    repo = make_repo()
-    (repo / "README.md").write_text("demo\n")
-    git = ["git", "-C", str(repo), "-c", "user.name=don", "-c", "user.email=don@example.com"]
-    subprocess.run([*git, "add", "."], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
-    racket = enlist(db, survey(repo), get_registry(), settings.dossiers_root)
-    (racket.dossier_path / "wiki" / "context.md").write_text("business context\n")
-    rackets_repo.set_blessed(db, "demo", True)
-    return Family(db, settings, repo, home)
+from tests.conftest import Family
 
 
 def _head(repo: Path, ref: str = "HEAD") -> str:

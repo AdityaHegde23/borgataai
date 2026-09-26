@@ -12,7 +12,8 @@ _RANK: dict[CrewName, int] = {"local": 0, "claude": 1}
 
 
 def floor(racket: Racket, job: Job, trade: Trade, diff_paths: list[str] | None = None) -> CrewName:
-    if racket.crew == "claude" or job.critical:
+    # config/underboss/priorities.md: P1 rackets always get the Claude crew (DECISIONS D-003).
+    if racket.priority == "P1" or racket.crew == "claude" or job.critical:
         return "claude"
     if trade.crew_floor(job, diff_paths or []) == "claude":
         return "claude"

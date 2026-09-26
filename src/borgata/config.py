@@ -40,6 +40,24 @@ class CrewSettings(BaseModel):
     claude: ClaudeCrewSettings = ClaudeCrewSettings()
 
 
+class EngineSettings(BaseModel):
+    """Underboss engine loop rules (§9; DECISIONS D-002, D-004, D-006, D-007)."""
+
+    tick_s: float = 10.0
+    local_capo_lanes: int = 1
+    claude_capo_lanes: int = 3
+    local_agent_lanes: int = 1
+    claude_agent_lanes: int = 2
+    stall_min: float = 10.0
+    starvation_h: float = 6.0
+    stale_racket_h: float = 24.0
+    direct_dispatch: bool = True
+    upgrade_wait_min: float = 20.0
+    bank_close_at: float = 0.95
+    upgrade_ceiling: float = 0.70
+    bank_cooldown_h: float = 3.0
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BORGATA_",
@@ -57,6 +75,7 @@ class Settings(BaseSettings):
     claude_bin: str = "claude"
     limits: FamilyLimits = FamilyLimits()
     crews: CrewSettings = CrewSettings()
+    engine: EngineSettings = EngineSettings()
 
     @classmethod
     def settings_customise_sources(

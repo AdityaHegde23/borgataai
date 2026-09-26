@@ -275,3 +275,7 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
     widths = [max(len(row[i]) for row in table) for i in range(len(header))]
     for row in table:
         typer.echo("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+
+
+# Sub-apps living in their own modules register themselves on import.
+from borgata import cli_underboss as _cli_underboss  # noqa: E402, F401

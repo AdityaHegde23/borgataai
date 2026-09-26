@@ -82,15 +82,42 @@ def create(
     return hit_id
 
 
+def claim_start(conn: sqlite3.Connection, hit_id: str) -> bool:
+    """Atomically move a queued hit to running. False if another engine got there first."""
+    cur = conn.execute(
+        "UPDATE hits SET status = 'running', started_at = ?, heartbeat_at = ? "
+        "WHERE id = ? AND status = 'queued'",
+        (now_iso(), now_iso(), hit_id),
+    )
+    return cur.rowcount == 1
+
+
 def set_running(
     conn: sqlite3.Connection, hit_id: str, *, pid: int, turf_path: Path, log_path: Path
 ) -> None:
     now = now_iso()
     conn.execute(
         "UPDATE hits SET status = 'running', pid = ?, turf_path = ?, log_path = ?, "
-        "started_at = ?, heartbeat_at = ? WHERE id = ?",
+        "started_at = COALESCE(started_at, ?), heartbeat_at = ? WHERE id = ?",
         (pid, str(turf_path), str(log_path), now, now, hit_id),
     )
+
+
+def set_crew(conn: sqlite3.Connection, hit_id: str, crew: CrewName, model: str) -> bool:
+    """Re-route a hit that hasn't started yet (upgrade/downgrade by the engine)."""
+    cur = conn.execute(
+        "UPDATE hits SET crew = ?, model = ? WHERE id = ? AND status = 'queued'",
+        (crew, model, hit_id),
+    )
+    return cur.rowcount == 1
+
+
+def with_status(conn: sqlite3.Connection, *statuses: HitStatus) -> list[Hit]:
+    marks = ", ".join("?" for _ in statuses)
+    rows = conn.execute(
+        f"SELECT * FROM hits WHERE status IN ({marks}) ORDER BY rowid", statuses
+    ).fetchall()
+    return [Hit.from_row(r) for r in rows]
 
 
 def finish(

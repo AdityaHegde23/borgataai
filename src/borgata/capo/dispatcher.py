@@ -1,18 +1,19 @@
-"""Capo dispatcher: send one Capo hit for one job and record what happened (§8.3).
+"""Capo dispatcher: enqueue and run Capo hits, and record what happened (§8.3).
 
-Order of events, each state change in its own short transaction with a ledger row:
+Two halves, so the engine can queue work and start it later in a separate process
+(DECISIONS D-006):
 
-1. Guards: racket blessed and active, family not lying low, job open; crew clamped to the
-   floor (§10). Hit row created, job checked out atomically.
-2. Turf (git worktree on the job branch) and the hit folder, which holds everything that
-   must not end up in the racket's commits: contract, MCP config, dossier snapshot, output.
-3. `claude -p` with the crew's explicit environment, allow/deny lists, strict MCP config and
-   a structured-result schema; never --dangerously-skip-permissions. Wall-clock timeout.
-4. Result captured into `hits` (session id, tokens, real cost, structured result), job moved
-   to `vetting` or `failed`, whisper `hit_finished`.
+- `enqueue_capo`: guards (racket blessed and active, not lying low, job open), crew
+  clamped to the floor (§10) and to the Bank, hit row created `queued`, job checked out
+  atomically. One short transaction with a ledger row.
+- `run_hit`: for a hit already marked `running` (the engine or `send_capo` claims it):
+  turf, hit folder outside the turf (contract, MCP config, read-only dossier snapshot,
+  output), `claude -p` with the crew's explicit env, allow/deny lists, strict MCP config
+  and a structured-result schema — never --dangerously-skip-permissions — with a
+  wall-clock timeout and kill requests honoured. Result, tokens, real cost and session id
+  go into `hits`; the job moves on; whisper `hit_finished`.
 
-In Phase 1 this runs synchronously for Don's manual `borgata send capo`. The engine
-(Phase 2) will call the same steps without blocking.
+`send_capo` does both, synchronously, for Don's manual `borgata send capo`.
 """
 
 from __future__ import annotations
@@ -28,26 +29,46 @@ import subprocess
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
+from borgata import bank
 from borgata.capo import contract, crew_floor, turf
 from borgata.config import Settings
+from borgata.db import family, ledger, whispers
 from borgata.db import hits as hits_repo
 from borgata.db import jobs as jobs_repo
-from borgata.db import ledger, whispers
 from borgata.db import rackets as rackets_repo
 from borgata.db.tx import transaction
-from borgata.models import CrewName, Job, Racket
+from borgata.models import CrewName, Job, JobStatus, Racket
 from borgata.plugins.protocols import Crew, Trade
 from borgata.plugins.registry import Registry
 
 ACTOR = "underboss"
+OUTPUT = "output.jsonl"
 _RESULT_TEXT_CAP = 4000
+_INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+KillReason = Literal["stall", "don", "lay_low", "lost"]
+# kill reason → (hit status, job status, counts as an attempt)
+_KILLS: dict[str, tuple[str, JobStatus, bool]] = {
+    "stall": ("timeout", "failed", True),
+    "don": ("killed", "failed", True),
+    "lay_low": ("killed", "ready", False),
+    "lost": ("killed", "ready", False),
+}
 
 
 class DispatchError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Enqueued:
+    hit_id: str
+    crew: CrewName
+    floor: CrewName
 
 
 @dataclass(frozen=True)
@@ -66,7 +87,10 @@ class Outcome:
     exit_reason: str
 
 
-def send_capo(
+# ---------------------------------------------------------------------------- enqueue
+
+
+def enqueue_capo(
     conn: sqlite3.Connection,
     settings: Settings,
     registry: Registry,
@@ -74,30 +98,7 @@ def send_capo(
     requested: CrewName,
     *,
     actor: str = "don",
-    env_source: Mapping[str, str] | None = None,
-) -> Outcome:
-    racket, job, crew, hit_id = _claim(conn, settings, registry, job_id, requested, actor)
-    hit_dir = settings.hits_dir / hit_id
-    try:
-        t = turf.create(racket, job, settings.turf_root)
-        cmd, prompt = _prepare(settings, racket, job, crew, t, hit_dir)
-    except Exception as exc:
-        _finish(conn, racket, job, crew, hit_id, None, "failed", f"setup: {exc}", {})
-        raise DispatchError(f"could not set up the hit: {exc}") from exc
-
-    status, reason, raw = _launch(conn, settings, racket, hit_id, cmd, prompt, t, crew, env_source)
-    _drop_snapshot(hit_dir)
-    return _finish(conn, racket, job, crew, hit_id, t, status, reason, raw)
-
-
-def _claim(
-    conn: sqlite3.Connection,
-    settings: Settings,
-    registry: Registry,
-    job_id: str,
-    requested: CrewName,
-    actor: str,
-) -> tuple[Racket, Job, Crew, str]:
+) -> Enqueued:
     with transaction(conn):
         job = jobs_repo.get(conn, job_id)
         if job is None:
@@ -108,14 +109,14 @@ def _claim(
             raise DispatchError(f"racket {racket.id!r} is not blessed")
         if racket.status != "active":
             raise DispatchError(f"racket {racket.id!r} is {racket.status}")
-        if _lying_low(conn):
+        if family.lying_low(conn):
             raise DispatchError("the family is lying low; no new hits")
         trade = cast(Trade, registry.get("trades", racket.trade))
         minimum = crew_floor.floor(racket, job, trade)
         crew_name = crew_floor.clamp(requested, minimum)
-        crew_settings = getattr(settings.crews, crew_name, None)
-        args = (crew_settings,) if crew_settings is not None else ()
-        crew = cast(Crew, registry.get("crews", crew_name, *args))
+        if crew_name == "claude" and minimum == "local" and not bank.state(conn).open:
+            crew_name = "local"  # Bank closed: optional Claude work runs locally (D-004)
+        crew = crew_for(settings, registry, crew_name)
         hit_id = hits_repo.create(
             conn, role="capo", model=crew.model, racket_id=racket.id, job_id=job.id, crew=crew_name
         )
@@ -129,13 +130,115 @@ def _claim(
             job_id=job.id,
             detail={"hit": hit_id, "requested": requested, "floor": minimum, "crew": crew_name},
         )
-    return racket, job, crew, hit_id
+    return Enqueued(hit_id, crew_name, minimum)
+
+
+def crew_for(settings: Settings, registry: Registry, name: str) -> Crew:
+    crew_settings = getattr(settings.crews, name, None)
+    args = (crew_settings,) if crew_settings is not None else ()
+    return cast(Crew, registry.get("crews", name, *args))
+
+
+def send_capo(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    registry: Registry,
+    job_id: str,
+    requested: CrewName,
+    *,
+    actor: str = "don",
+    env_source: Mapping[str, str] | None = None,
+) -> Outcome:
+    """Enqueue and run one hit now, in this process (Don's manual trigger)."""
+    queued = enqueue_capo(conn, settings, registry, job_id, requested, actor=actor)
+    with transaction(conn):
+        hits_repo.claim_start(conn, queued.hit_id)
+    return run_hit(conn, settings, registry, queued.hit_id, env_source=env_source)
+
+
+# ---------------------------------------------------------------------------- run
+
+
+def run_hit(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    registry: Registry,
+    hit_id: str,
+    *,
+    env_source: Mapping[str, str] | None = None,
+) -> Outcome:
+    hit = hits_repo.get(conn, hit_id)
+    if hit is None or hit.job_id is None or hit.crew is None:
+        raise DispatchError(f"no capo hit {hit_id!r}")
+    job = jobs_repo.get(conn, hit.job_id)
+    racket = rackets_repo.get(conn, hit.racket_id or "")
+    assert job is not None and racket is not None
+    crew = crew_for(settings, registry, hit.crew)
+    hit_dir = hit_dir_for(settings, hit_id)
+    hit_dir.mkdir(parents=True, exist_ok=True)
+
+    t: turf.Turf | None = None
+    try:
+        if (reason := kill_requested(hit_dir)) is not None:
+            return _finish(conn, settings, racket, job, crew, hit_id, None, *_killed(reason), {})
+        t = turf.create(racket, job, settings.turf_root)
+        cmd, prompt = _prepare(settings, racket, job, crew, t, hit_dir)
+    except Exception as exc:
+        _finish(conn, settings, racket, job, crew, hit_id, t, "failed", f"setup: {exc}", {})
+        raise DispatchError(f"could not set up the hit: {exc}") from exc
+
+    status, reason, raw = _launch(conn, settings, racket, hit_id, cmd, prompt, t, crew, env_source)
+    _drop_snapshot(hit_dir)
+    return _finish(conn, settings, racket, job, crew, hit_id, t, status, reason, raw)
+
+
+def finish_lost(
+    conn: sqlite3.Connection, settings: Settings, registry: Registry, hit_id: str
+) -> None:
+    """Close a hit whose runner is gone (engine crash, reboot): job back to `ready`."""
+    hit = hits_repo.get(conn, hit_id)
+    if hit is None or hit.status != "running" or hit.job_id is None or hit.crew is None:
+        return
+    job = jobs_repo.get(conn, hit.job_id)
+    racket = rackets_repo.get(conn, hit.racket_id or "")
+    assert job is not None and racket is not None
+    t = None
+    if hit.turf_path and Path(hit.turf_path, ".git").exists():
+        base = str(racket.settings.get("git", {}).get("base_branch", "main"))
+        t = turf.Turf(Path(hit.turf_path), turf.branch_for(racket, job), base)
+    raw = parse_stream(hit_dir_for(settings, hit_id) / OUTPUT)
+    crew = crew_for(settings, registry, hit.crew)
+    _drop_snapshot(hit_dir_for(settings, hit_id))
+    _finish(conn, settings, racket, job, crew, hit_id, t, *_killed("lost"), raw)
+
+
+def hit_dir_for(settings: Settings, hit_id: str) -> Path:
+    return settings.hits_dir / hit_id
+
+
+def request_kill(settings: Settings, hit_id: str, reason: KillReason, pid: int | None) -> None:
+    """Ask a running hit to stop: the runner records `reason`, then its process group dies."""
+    hit_dir = hit_dir_for(settings, hit_id)
+    hit_dir.mkdir(parents=True, exist_ok=True)
+    (hit_dir / "kill").write_text(reason)
+    if pid:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+
+
+def kill_requested(hit_dir: Path) -> str | None:
+    path = hit_dir / "kill"
+    return path.read_text().strip() if path.is_file() else None
+
+
+def _killed(reason: str) -> tuple[str, str]:
+    status = _KILLS.get(reason, _KILLS["don"])[0]
+    return status, f"killed: {reason}"
 
 
 def _prepare(
     settings: Settings, racket: Racket, job: Job, crew: Crew, t: turf.Turf, hit_dir: Path
 ) -> tuple[list[str], str]:
-    hit_dir.mkdir(parents=True, exist_ok=False)
     snapshot = _snapshot_dossier(racket.dossier_path, hit_dir / "dossier")
     config = settings.home / "config" / "capo"
     prompt = contract.render(
@@ -150,7 +253,8 @@ def _prepare(
         settings.claude_bin,
         "-p",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
         "--permission-mode",
         "acceptEdits",
         "--setting-sources",
@@ -185,8 +289,8 @@ def _launch(
     crew: Crew,
     env_source: Mapping[str, str] | None,
 ) -> tuple[str, str, dict[str, Any]]:
-    hit_dir = settings.hits_dir / hit_id
-    out_path, err_path = hit_dir / "output.json", hit_dir / "stderr.log"
+    hit_dir = hit_dir_for(settings, hit_id)
+    out_path, err_path = hit_dir / OUTPUT, hit_dir / "stderr.log"
     timeout_s = _wall_clock_min(settings, racket) * 60
     with out_path.open("w") as out, err_path.open("w") as err:
         # The prompt goes on stdin: variadic flags like --add-dir would swallow a positional.
@@ -206,14 +310,12 @@ def _launch(
             proc.communicate(prompt, timeout=timeout_s)
         except subprocess.TimeoutExpired:
             _kill(proc)
-            return "timeout", f"wall clock {timeout_s // 60} min exceeded", {}
-    try:
-        raw = json.loads(out_path.read_text() or "null")
-    except json.JSONDecodeError:
-        raw = None
-    if not isinstance(raw, dict):
-        return "failed", f"exit {proc.returncode}; no JSON result", {}
-    raw = cast(dict[str, Any], raw)
+            return "timeout", f"wall clock {timeout_s / 60:g} min exceeded", {}
+    if (reason := kill_requested(hit_dir)) is not None:
+        return (*_killed(reason), parse_stream(out_path))
+    raw = parse_stream(out_path)
+    if not raw.get("type"):
+        return "failed", f"exit {proc.returncode}; no JSON result", raw
     if proc.returncode != 0 or raw.get("is_error") or raw.get("subtype") != "success":
         detail = raw.get("terminal_reason") or raw.get("subtype") or "error"
         return "failed", f"exit {proc.returncode}; {detail}", raw
@@ -223,8 +325,32 @@ def _launch(
     return "succeeded", "completed", raw
 
 
+def parse_stream(path: Path) -> dict[str, Any]:
+    """The final `result` event of a stream-json run, plus the last rate-limit reading."""
+    result: dict[str, Any] = {}
+    rate: dict[str, Any] | None = None
+    if not path.is_file():
+        return result
+    for line in path.read_text().splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        event = cast(dict[str, Any], event)
+        if event.get("type") == "result":
+            result = event
+        elif event.get("type") == "rate_limit_event":
+            rate = event.get("rate_limit_info")
+    if rate is not None:
+        result["_rate_limit_info"] = rate
+    return result
+
+
 def _finish(
     conn: sqlite3.Connection,
+    settings: Settings,
     racket: Racket,
     job: Job,
     crew: Crew,
@@ -250,7 +376,7 @@ def _finish(
         "duration_ms": raw.get("duration_ms"),
         "commits": commits,
     }
-    job_status = "vetting" if status == "succeeded" else "failed"
+    job_status, counts = _job_after(status, reason)
     with transaction(conn):
         hits_repo.finish(
             conn,
@@ -263,8 +389,12 @@ def _finish(
             cost_usd=cost,
             result=result,
         )
-        jobs_repo.record_attempt(conn, job.id, crew.name, branch)
+        jobs_repo.record_attempt(conn, job.id, crew.name, branch, counts=counts)
         jobs_repo.set_status(conn, job.id, job_status)
+        if status == "succeeded":
+            rackets_repo.touch_progress(conn, racket.id)
+        if crew.name == "claude":
+            _feed_bank(conn, settings, raw)
         ledger.write(
             conn,
             ACTOR,
@@ -292,12 +422,29 @@ def _finish(
     )
 
 
-_INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+def _job_after(status: str, reason: str) -> tuple[JobStatus, bool]:
+    if status == "succeeded":
+        return "vetting", True
+    if reason.startswith("killed: "):
+        _, job_status, counts = _KILLS.get(reason.removeprefix("killed: "), _KILLS["don"])
+        return job_status, counts
+    return "failed", True
+
+
+def _feed_bank(conn: sqlite3.Connection, settings: Settings, raw: dict[str, Any]) -> None:
+    info = raw.get("_rate_limit_info")
+    if isinstance(info, dict):
+        bank.observe(conn, cast(dict[str, Any], info), settings.engine)
+    text = f"{raw.get('result') or ''} {raw.get('api_error_status') or ''}".lower()
+    if raw.get("is_error") and ("usage limit" in text or "rate limit" in text or "429" in text):
+        bank.limit_hit(conn, settings.engine, datetime.now(UTC))
 
 
 def _snapshot_dossier(source: Path, dest: Path) -> Path:
     """A read-only copy of the dossier for this hit. The Capo can read it but can't change
     the real one, whatever its tools allow."""
+    if dest.exists():
+        _drop_snapshot(dest.parent)
     if source.is_dir():
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".*"))
     else:
@@ -320,12 +467,10 @@ def _drop_snapshot(hit_dir: Path) -> None:
 def _tools(tools_toml: Path, racket: Racket) -> tuple[list[str], list[str]]:
     """Family defaults plus the racket's additions. A racket can add denials, never lift one."""
     with tools_toml.open("rb") as f:
-        family = tomllib.load(f)
+        fam = tomllib.load(f)
     extra = racket.settings.get("capo_tools", {})
-    deny = _unique([*family.get("deny", []), *extra.get("deny", [])])
-    allow = [
-        a for a in _unique([*family.get("allow", []), *extra.get("allow", [])]) if a not in deny
-    ]
+    deny = _unique([*fam.get("deny", []), *extra.get("deny", [])])
+    allow = [a for a in _unique([*fam.get("allow", []), *extra.get("allow", [])]) if a not in deny]
     return allow, deny
 
 
@@ -338,17 +483,12 @@ def _limit(settings: Settings, racket: Racket, key: str) -> Any:
     return value if value is not None else getattr(settings.limits, key)
 
 
-def _wall_clock_min(settings: Settings, racket: Racket) -> int:
-    return int(_limit(settings, racket, "capo_wall_clock_min"))
+def _wall_clock_min(settings: Settings, racket: Racket) -> float:
+    return float(_limit(settings, racket, "capo_wall_clock_min"))
 
 
 def _budget(settings: Settings, racket: Racket) -> float:
     return float(_limit(settings, racket, "claude_budget_usd_per_job"))
-
-
-def _lying_low(conn: sqlite3.Connection) -> bool:
-    row = conn.execute("SELECT value FROM family WHERE key = 'lying_low'").fetchone()
-    return bool(row) and row["value"] in ("1", "true")
 
 
 def _kill(proc: subprocess.Popen[str]) -> None:

@@ -21,3 +21,18 @@ ollama_url = "http://localhost:11434"
 
 [crews.claude]                     # Capo hits on Claude with Claude Code's own auth
 model = "opus"
+
+[engine]                           # Underboss engine (§9, docs/DECISIONS.md)
+tick_s = 10
+local_capo_lanes = 1               # one local Capo at a time (D-002)
+claude_capo_lanes = 3
+local_agent_lanes = 1              # Consigliere/Underboss ticks on the local crew, alongside
+claude_agent_lanes = 2
+stall_min = 10                     # no output and no turf change → kill
+starvation_h = 6
+stale_racket_h = 24
+direct_dispatch = true             # engine sends ready jobs itself until the Consigliere (D-007)
+upgrade_wait_min = 20              # P2–P4 local hit waiting this long may go to Claude (D-003)
+bank_close_at = 0.95               # seven-day utilization that closes the Bank (D-004)
+upgrade_ceiling = 0.70             # upgrades only below this utilization
+bank_cooldown_h = 3                # reopen delay when a limit hit gives no reset time

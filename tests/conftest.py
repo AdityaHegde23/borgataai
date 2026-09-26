@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import subprocess
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -12,6 +15,7 @@ import yaml
 from borgata.config import Settings
 from borgata.db.connection import connect
 from borgata.db.migrate import migrate
+from borgata.models import Job
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = REPO_ROOT / "migrations"
@@ -72,3 +76,79 @@ def make_repo(tmp_path: Path) -> MakeRepo:
         return path
 
     return _make
+
+
+# ---------------------------------------------------------------------------- Capo family
+# A blessed racket on a throwaway repo, a fake `claude`, and secrets planted in the
+# environment that must never reach a hit.
+
+FAKE_CLAUDE = Path(__file__).parent / "fixtures" / "fake_claude.py"
+
+
+@dataclass
+class Family:
+    db: sqlite3.Connection
+    settings: Settings
+    repo: Path
+    home: Path
+    racket_id: str = "demo"
+
+    def job(self, **kw: Any) -> Job:
+        from borgata.db import jobs as jobs_repo
+
+        return jobs_repo.create(self.db, self.racket_id, kw.pop("title", "Add capo output"), **kw)
+
+    def mode(self, mode: str) -> None:
+        (self.home / ".fake-claude" / "mode").write_text(mode)
+
+    def rate(self, info: dict[str, Any] | None) -> None:
+        path = self.home / ".fake-claude" / "rate"
+        if info is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(json.dumps(info))
+
+    def calls(self) -> list[dict[str, Any]]:
+        path = self.home / ".fake-claude" / "calls.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def send(self, job: Job, crew: str = "local") -> Any:
+        from borgata.capo.dispatcher import send_capo
+        from borgata.plugins.registry import get_registry
+
+        return send_capo(self.db, self.settings, get_registry(), job.id, crew)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def family(
+    db: sqlite3.Connection, tmp_path: Path, make_repo: MakeRepo, monkeypatch: pytest.MonkeyPatch
+) -> Family:
+    from borgata.db import rackets as rackets_repo
+    from borgata.plugins.registry import get_registry
+    from borgata.recruiter import enlist, survey
+
+    home = tmp_path / "home"
+    (home / ".fake-claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-leak")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://leak")
+    monkeypatch.setenv("GH_TOKEN", "ghp_leak")
+    settings = Settings(
+        home=REPO_ROOT,
+        data_dir=tmp_path / "data",
+        dossiers_root=tmp_path / "dossiers",
+        turf_root=tmp_path / "turf",
+        migrations_dir=MIGRATIONS,
+        claude_bin=str(FAKE_CLAUDE),
+    )
+    repo = make_repo()
+    (repo / "README.md").write_text("demo\n")
+    git = ["git", "-C", str(repo), "-c", "user.name=don", "-c", "user.email=don@example.com"]
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    racket = enlist(db, survey(repo), get_registry(), settings.dossiers_root)
+    (racket.dossier_path / "wiki" / "context.md").write_text("business context\n")
+    rackets_repo.set_blessed(db, "demo", True)
+    return Family(db, settings, repo, home)
