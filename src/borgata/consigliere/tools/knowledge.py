@@ -120,6 +120,29 @@ def grep_repo(ctx: TickContext, a: GrepRepo) -> str:
     return "\n".join(lines)[:_READ_CAP] or "no matches"
 
 
+class OldJobsQuery(BaseModel):
+    query: str = Field(max_length=300, description="What the job is about")
+
+
+def search_old_jobs(ctx: TickContext, a: OldJobsQuery) -> str:
+    """The closest past changes in this racket's history (§12)."""
+    from borgata.consigliere.oldjobs import embedder, search
+
+    results = search(ctx, a.query, embedder=embedder(ctx))
+    return as_text(
+        [
+            {
+                "sha": r.sha[:12],
+                "subject": r.subject,
+                "files": list(r.files)[:10],
+                "score": round(r.score, 2),
+            }
+            for r in results
+        ]
+        or "no similar past changes"
+    )
+
+
 TOOLS = [
     Tool("search_dossier", "Search the racket's wiki (full text).", Search, search_dossier),
     Tool("read_page", "Read one wiki page.", Page, read_page),
@@ -131,4 +154,10 @@ TOOLS = [
         "read_repo", "Read a file or list a folder of the repo (base branch).", ReadRepo, read_repo
     ),
     Tool("grep_repo", "Search the repo (base branch) with a regex.", GrepRepo, grep_repo),
+    Tool(
+        "search_old_jobs",
+        "Past commits most like this work (to match their style).",
+        OldJobsQuery,
+        search_old_jobs,
+    ),
 ]

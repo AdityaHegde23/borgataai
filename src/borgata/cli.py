@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 import typer
 
-from borgata import log
+from borgata import cli_old_jobs, log
 from borgata.capo.dispatcher import DispatchError, send_capo
 from borgata.cli_books import books_app
 from borgata.cli_wire import register as register_wire
@@ -33,6 +33,7 @@ job_app = typer.Typer(help="Job commands.", no_args_is_help=True)
 app.add_typer(job_app, name="job")
 app.add_typer(books_app, name="books")
 register_wire(app)  # borgata wire test, borgata lookout run
+cli_old_jobs.register(app)  # old-jobs, associates
 
 
 @app.callback()

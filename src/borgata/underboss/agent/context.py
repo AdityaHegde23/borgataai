@@ -9,6 +9,7 @@ from borgata.agentshell import Budget
 from borgata.config import Settings
 from borgata.dossier import UNDERBOSS, create_skeleton, dossier_dir
 from borgata.dossier.tools import DossierTools
+from borgata.embeddings import OllamaEmbedder
 from borgata.plugins.registry import Registry
 from borgata.vetting.omerta import OmertaError, scan_text
 
@@ -35,7 +36,11 @@ class UnderbossContext:
         if self._dossier is None:
             path = dossier_dir(self.settings.dossiers_root, UNDERBOSS)
             create_skeleton(path, created_by=ACTOR)
-            self._dossier = DossierTools(self.conn, UNDERBOSS, path, _scanner, actor=ACTOR)
+            cfg = self.settings.old_jobs
+            embedder = OllamaEmbedder(cfg.embed_url, cfg.embed_model) if cfg.semantic else None
+            self._dossier = DossierTools(
+                self.conn, UNDERBOSS, path, _scanner, actor=ACTOR, embedder=embedder
+            )
         return self._dossier
 
 

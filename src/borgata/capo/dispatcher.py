@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from borgata import bank
+from borgata.associates.mcp_config import generate, write_mcp_config
+from borgata.associates.registry import AssociateError, load_associates
 from borgata.capo import contract, crew_floor, escalation, turf
 from borgata.config import Settings
 from borgata.db import family, ledger, whispers
@@ -208,6 +210,7 @@ def run_hit(
 
     status, reason, raw = _launch(conn, settings, racket, hit_id, cmd, prompt, t, crew, env_source)
     _drop_snapshot(hit_dir)
+    (hit_dir / "mcp.json").unlink(missing_ok=True)  # may hold resolved associate secrets
     return _finish(conn, settings, racket, job, crew, hit_id, t, status, reason, raw)
 
 
@@ -305,7 +308,7 @@ def _prepare(
         )
     (hit_dir / "contract.md").write_text(prompt)
     mcp = hit_dir / "mcp.json"
-    mcp.write_text(json.dumps({"mcpServers": {}}))  # associates arrive in Phase 7
+    write_mcp_config(mcp, _mcp_servers(settings, racket))  # 0600; removed after the hit
     allow, deny = _tools(config / "tools.toml", racket)
     budget = _budget(settings, racket) if crew.name == "claude" else None
     cmd = [
@@ -327,6 +330,8 @@ def _prepare(
         (config / "system.md").read_text(),
         "--json-schema",
         json.dumps(contract.RESULT_SCHEMA),
+        "--tools",
+        ",".join(_builtin_tools(allow, deny, local=crew.name == "local")),
         "--allowedTools",
         *allow,
         "--disallowedTools",
@@ -515,6 +520,23 @@ def _snapshot_dossier(source: Path, dest: Path) -> Path:
     return dest
 
 
+def _mcp_servers(settings: Settings, racket: Racket) -> dict[str, Any]:
+    """Exactly the racket's enabled associates (§3.6); with `--strict-mcp-config` nothing
+    else is reachable. Secrets resolve from Keychain into this per-hit file only."""
+    if not racket.associates:
+        return {"mcpServers": {}}
+    path = settings.associates.registry
+    path = path if path.is_absolute() else settings.home / path
+    try:
+        return generate(
+            list(racket.associates),
+            load_associates(path),
+            allow_egress=settings.associates.allow_egress,
+        )
+    except AssociateError as exc:
+        raise DispatchError(f"associates: {exc}") from exc
+
+
 def _drop_snapshot(hit_dir: Path) -> None:
     snapshot = hit_dir / "dossier"
     if not snapshot.exists():
@@ -532,6 +554,20 @@ def _tools(tools_toml: Path, racket: Racket) -> tuple[list[str], list[str]]:
     deny = _unique([*fam.get("deny", []), *extra.get("deny", [])])
     allow = [a for a in _unique([*fam.get("allow", []), *extra.get("allow", [])]) if a not in deny]
     return allow, deny
+
+
+def _builtin_tools(allow: list[str], deny: list[str], *, local: bool = False) -> list[str]:
+    """The built-in tools the Capo is offered at all: those its allow list names, minus any
+    the deny list bans outright.
+
+    `--allowedTools` only grants permissions; without `--tools` every built-in tool's schema
+    is still sent (about 19k tokens, mostly tools a Capo can't use). MCP tools come from the
+    MCP config instead."""
+    banned = {d.strip() for d in deny if "(" not in d}
+    if local:  # a local subagent's different prompt would evict the agent lane's cache
+        banned |= {"Task", "Agent"}
+    names = (entry.split("(", 1)[0].strip() for entry in allow)
+    return _unique([n for n in names if n and n not in banned and not n.startswith("mcp__")])
 
 
 def _unique(items: list[str]) -> list[str]:

@@ -5,7 +5,8 @@ from typer.testing import CliRunner
 
 from borgata import cli
 from borgata.config import Settings
-from tests.conftest import MakeRepo
+from borgata.db.migrate import discover
+from tests.conftest import MIGRATIONS, MakeRepo
 
 runner = CliRunner()
 
@@ -27,8 +28,8 @@ def test_commands_require_a_migrated_db() -> None:
 
 def test_phase0_flow(make_repo: MakeRepo) -> None:
     repo = make_repo("alpha")
-    code, out = _run("db", "migrate")
-    assert code == 0 and out.startswith("applied migrations: 001")
+    versions = ", ".join(f"{m.version:03d}" for m in discover(MIGRATIONS))
+    assert _run("db", "migrate") == (0, f"applied migrations: {versions}\n")
     assert _run("db", "migrate") == (0, "database is up to date\n")
     assert "add one with `borgata enlist <path>`" in _run("roll-call")[1]
 

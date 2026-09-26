@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from borgata.config import EngineSettings, Settings
+from borgata.config import EngineSettings, OldJobsSettings, Settings
 from borgata.db.connection import connect
 from borgata.db.migrate import migrate
 from borgata.models import Job
@@ -157,6 +157,7 @@ def family(
         claude_bin=str(FAKE_CLAUDE),
         # Engine tests dispatch without a Consigliere and without the Underboss agent.
         engine=EngineSettings(direct_dispatch=True, underboss_agent=False),
+        old_jobs=OldJobsSettings(semantic=False),  # no real embedder in tests
     )
     repo = make_repo()
     (repo / "README.md").write_text("demo\n")
