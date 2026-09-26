@@ -52,6 +52,9 @@ uv run borgata bless <racket>    # enable a racket
 uv run borgata job add <racket> "<title>"   # add a job (until the Books exist)
 uv run borgata send capo <job-id> --crew local|claude   # one Capo hit, now
 uv run borgata roll-call         # list rackets, jobs and hits
+uv run borgata start [--no-books]    # start (or resume) engine, Lookout, Books
+uv run borgata stop                  # pause everything; work resumes on start (Ollama untouched)
+uv run borgata status
 uv run borgata underboss run [--once]   # the engine loop
 uv run borgata underboss tick [--fallback]   # one Underboss agent tick by hand
 uv run borgata wire test [--channel NAME]   # really sends a test message

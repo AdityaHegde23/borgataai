@@ -769,6 +769,7 @@ All values configurable in `config/borgata.toml`.
 | Stale racket | no progress for 24 h with open jobs | Kick up `risk` |
 | The Bank (Claude weekly allowance) | Claude Code's own `rate_limit_event` (seven-day utilization, reset time) | Closed at ≥ 95% or on a limit rejection; reopens at the reset. While closed: no upgrades, optional Claude work runs locally, Claude-floor work waits; P1 if P1 work is waiting (D-004) |
 | Lay low (global pause) | `borgata lay-low` or Books toggle | Stop dispatch; running hits finish, or are killed with `--now` |
+| Stop / start (free the laptop) | `borgata stop` / `borgata start` | Stop pauses everything and shuts the daemons down (Lookout quiet); start resumes, interrupted Capos continue their sessions (D-023) |
 | Racket pause | Books toggle or Underboss decision | No new work for that racket |
 
 **Queue ordering:** racket priority (P1 first) → job priority → deadline → age. The starvation guard lets a P4 racket progress eventually.

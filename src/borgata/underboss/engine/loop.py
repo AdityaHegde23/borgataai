@@ -164,6 +164,8 @@ class Engine:
     def tick(self, conn: sqlite3.Connection) -> TickReport:
         now = self.clock()
         report = TickReport()
+        if family.get(conn, "stopped") == "1":  # `borgata stop` is in progress or holding
+            return report
         with transaction(conn):
             family.put(conn, HEARTBEAT, _iso(now))
         self._reconcile(conn, now, report)
