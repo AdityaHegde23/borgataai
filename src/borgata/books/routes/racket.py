@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, Response
@@ -81,7 +82,7 @@ def open_folder(request: Request, racket_id: str, which: Annotated[str, Form()])
     if target is None or not target.exists():
         raise actions.BooksError("nothing to open")
     subprocess.run(["open", str(target)], check=False, timeout=10)
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Opened in Finder')}#setup")
 
 
 @router.get("/review/{job_id}", response_class=HTMLResponse)
@@ -109,7 +110,7 @@ def review_merge(request: Request, racket_id: str, job_id: str) -> Response:
             raise actions.BooksError("no local review for that job")
         review.merge(job["pr_url"])
         actions.local_review_decision(conn, racket_id, job_id, merged=True)
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Merged')}#board")
 
 
 @router.post("/review/{job_id}/send-back")
@@ -118,7 +119,15 @@ def review_send_back(
 ) -> Response:
     with db(request) as conn:
         actions.local_review_decision(conn, racket_id, job_id, merged=False, feedback=feedback)
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Sent back to the Consigliere')}#board")
+
+
+@router.get("/fragments/kanban", response_class=HTMLResponse)
+def kanban_fragment(request: Request, racket_id: str) -> Response:
+    with db(request) as conn:
+        racket = actions.get_racket(conn, racket_id)
+        board = queries.racket_board(conn, racket_id)
+    return render(request, "_kanban.html", {"racket": racket, "board": board})
 
 
 @router.get("/fragments/live", response_class=HTMLResponse)
@@ -139,8 +148,12 @@ def set_flags(
     associates: Annotated[str, Form()] = "",
     blessed: Checkbox = None,
     allow_escalation: Checkbox = None,
+    author_name: Annotated[str, Form()] = "",
+    author_email: Annotated[str, Form()] = "",
 ) -> Response:
     flags = actions.parse_flags(
+        author_name=author_name,
+        author_email=author_email,
         blessed=blessed is not None,
         priority=priority,
         crew=crew,
@@ -150,22 +163,23 @@ def set_flags(
         associates=associates,
     )
     with db(request) as conn:
-        actions.set_flags(conn, racket_id, flags)
-    return back(f"/r/{racket_id}")
+        changed = actions.set_flags(conn, racket_id, flags)
+    note = "Settings saved" if changed else "Nothing changed"
+    return back(f"/r/{racket_id}?ok={quote(note)}#settings")
 
 
 @router.post("/pause")
 def pause(request: Request, racket_id: str) -> Response:
     with db(request) as conn:
         actions.set_paused(conn, racket_id, True)
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Paused')}#board")
 
 
 @router.post("/resume")
 def resume(request: Request, racket_id: str) -> Response:
     with db(request) as conn:
         actions.set_paused(conn, racket_id, False)
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Resumed')}#board")
 
 
 @router.post("/jobs")
@@ -186,7 +200,7 @@ def add_job(
             priority=priority,
             critical=critical is not None,
         )
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Task added')}#board")
 
 
 @router.post("/sitdowns/{sitdown_id}/answer")
@@ -195,4 +209,4 @@ def answer_sitdown(
 ) -> Response:
     with db(request) as conn:
         actions.answer_sitdown(conn, racket_id, sitdown_id, answer)
-    return back(f"/r/{racket_id}")
+    return back(f"/r/{racket_id}?ok={quote('Answer sent')}#sitdowns")

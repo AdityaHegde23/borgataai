@@ -1,44 +1,70 @@
 {% extends "base.html" %}
-{% block title %}Board{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}Home{% endblock %}
+{% block crumbs %}Home{% endblock %}
 {% block content %}
-<div class="home-top">
-  <section class="panel word">
-    <h2>Morning Word</h2>
-    {% if family.morning_word %}
-      <div class="prose">{{ family.morning_word.text }}</div>
-      <p class="muted small">{{ family.morning_word.at | ts }} UTC</p>
-    {% else %}
-      <p class="muted">No Morning Word yet. The Underboss writes one each morning.</p>
-    {% endif %}
-  </section>
-  {% include "_family.html" %}
-</div>
-
-{% if family_sitdowns %}
-<section class="panel">
-  <h2>Questions from the Underboss</h2>
-  {% for sd in family_sitdowns %}
-  <form class="sitdown" method="post" action="/family/sitdowns/{{ sd.id }}">
-    <p><strong>{{ sd.question }}</strong> <span class="muted small">{{ sd.urgency }}</span></p>
-    {% if sd.options %}<p class="muted small">Options: {{ sd.options | join(" · ") }}</p>{% endif %}
-    <input name="answer" required placeholder="Your answer">
-    <button type="submit">Answer</button>
-  </form>
-  {% endfor %}
+{% if not rows %}
+<section class="hero">
+  <h1>Welcome to the family.</h1>
+  <p>Add a project folder — a client repo, a side project, anything. Borgata sets up its knowledge
+    base, and its Consigliere plans the work while Capos code it. You approve what ships.</p>
+  <div class="row" style="margin-top: 16px">
+    <a class="button primary" href="#add-racket">{{ icon("plus") }} Add your first racket</a>
+    <span class="muted small">No rackets yet.</span>
+  </div>
 </section>
+<div style="height: 16px"></div>
+{% else %}
+<div class="page-head">
+  <div><h1>Good to see you, Don.</h1>
+    <p class="sub">{{ rows | length }} racket{{ "s" if rows | length != 1 }} ·
+      {{ shell.review_total }} waiting for your review · {{ shell.sitdown_total }} sit-down{{ "s" if shell.sitdown_total != 1 }}</p></div>
+</div>
+<div class="stats">
+  <div class="stat"><div class="n">{{ rows | sum(attribute="running_hits") }}</div><div class="l">hits running</div></div>
+  <div class="stat"><div class="n">{{ rows | map(attribute="done_today") | map("length") | sum }}</div><div class="l">done today</div></div>
+  <div class="stat"><div class="n">{{ shell.review_total }}</div><div class="l">waiting for your review</div></div>
+  <div class="stat"><div class="n">{{ rows | sum(attribute="blocked") }}</div><div class="l">blocked</div></div>
+</div>
 {% endif %}
 
-<section class="panel ask">
-  <h2>Ask the Underboss</h2>
-  <form method="post" action="/ask">
-    <textarea name="question" required maxlength="2000"
-      placeholder="What's going on? Why is the tea shop stuck? What got done today?"></textarea>
-    <button type="submit">Ask</button>
-  </form>
-  {% include "_questions.html" %}
-</section>
+<div class="grid-2">
+  <div class="stack">
+    <section class="panel word">
+      <h2>{{ icon("sparkles") }} Morning Word</h2>
+      {% if family.morning_word %}
+        <div class="prose">{{ family.morning_word.text }}</div>
+        <p class="muted small">{{ family.morning_word.at | ts }} UTC</p>
+      {% else %}
+        <p class="muted">No Morning Word yet. The Underboss writes one each morning.</p>
+      {% endif %}
+    </section>
+    {% if family_sitdowns %}
+    <section class="panel">
+      <h2>Questions from the Underboss <span class="count">{{ family_sitdowns | length }}</span></h2>
+      {% for sd in family_sitdowns %}
+      <form class="sitdown u-{{ sd.urgency }}" method="post" action="/family/sitdowns/{{ sd.id }}">
+        <p class="question">{{ sd.question }}</p>
+        {% if sd.options %}<p class="muted small">Options: {{ sd.options | join(" · ") }}</p>{% endif %}
+        <div class="row"><input name="answer" required placeholder="Your answer" style="flex: 1"><button class="primary">Answer</button></div>
+      </form>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </div>
+  <section class="panel ask">
+    <h2>{{ icon("message") }} Ask the Underboss</h2>
+    <form method="post" action="/ask" class="stack" style="gap: 8px">
+      <textarea name="question" required maxlength="2000"
+        placeholder="What's going on? Why is the tea shop stuck? What got done today?"></textarea>
+      <div class="row"><span class="muted small">Answers come from kick-ups and the board.</span><span class="spacer"></span><button class="primary">Ask</button></div>
+    </form>
+    {% include "_questions.html" %}
+  </section>
+</div>
 
+<div style="height: 16px"></div>
 {% include "_add_racket.html" %}
-
+<div style="height: 16px"></div>
 {% include "_board.html" %}
 {% endblock %}

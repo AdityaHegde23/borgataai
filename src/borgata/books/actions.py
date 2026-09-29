@@ -25,6 +25,7 @@ from typing import Any
 
 import structlog
 
+from borgata import gitident
 from borgata.books import state
 from borgata.clock import now_iso
 from borgata.db import jobs as jobs_repo
@@ -61,6 +62,8 @@ class Flags:
     allow_escalation: bool
     deadline: str | None
     associates: tuple[str, ...]
+    author_name: str | None = None  # commit identity for client repos (D-025)
+    author_email: str | None = None
 
 
 def parse_flags(
@@ -72,6 +75,8 @@ def parse_flags(
     allow_escalation: bool,
     deadline: str,
     associates: str,
+    author_name: str = "",
+    author_email: str = "",
 ) -> Flags:
     """Validate the flags form. Associates come as a comma-separated list."""
     if priority not in PRIORITIES:
@@ -88,7 +93,16 @@ def parse_flags(
     bad = [a for a in names if not _ASSOCIATE.match(a)]
     if bad:
         raise BooksError(f"bad associate names: {', '.join(bad)}")
+    author_name, author_email = author_name.strip(), author_email.strip()
+    if bool(author_name) != bool(author_email):
+        raise BooksError("set both the git author name and email, or neither")
+    if author_name and not gitident.valid_name(author_name):
+        raise BooksError("the git author name must be one line without < or >")
+    if author_email and not gitident.valid_email(author_email):
+        raise BooksError(f"{author_email!r} isn't an email address")
     return Flags(
+        author_name=author_name or None,
+        author_email=author_email or None,
         blessed=blessed,
         priority=priority,
         crew=crew,
@@ -124,6 +138,20 @@ def set_flags(conn: sqlite3.Connection, racket_id: str, flags: Flags) -> list[st
                 racket_id,
             ),
         )
+        if "author_name" in changes or "author_email" in changes:
+            settings = dict(racket.settings)
+            git = dict(settings.get("git") or {})
+            for key in ("author_name", "author_email"):
+                value = getattr(flags, key)
+                if value:
+                    git[key] = value
+                else:
+                    git.pop(key, None)
+            settings["git"] = git
+            conn.execute(
+                "UPDATE rackets SET settings = ? WHERE id = ?",
+                (json.dumps(settings, sort_keys=True), racket_id),
+            )
         ledger.write(conn, ACTOR, "flags_changed", racket_id=racket_id, detail=changes)
         if "blessed" in changes:
             action = "racket_blessed" if flags.blessed else "racket_unblessed"
@@ -145,6 +173,8 @@ def _flag_changes(racket: Racket, flags: Flags) -> dict[str, Any]:
         "allow_escalation": racket.allow_escalation,
         "deadline": racket.deadline,
         "associates": list(racket.associates),
+        "author_name": (racket.settings.get("git") or {}).get("author_name"),
+        "author_email": (racket.settings.get("git") or {}).get("author_email"),
     }
     wanted = {**flags.__dict__, "associates": list(flags.associates)}
     return {k: [current[k], wanted[k]] for k in current if current[k] != wanted[k]}

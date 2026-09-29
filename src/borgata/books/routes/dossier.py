@@ -40,7 +40,7 @@ async def upload_raw(request: Request, racket_id: str) -> Response:
         raise raw.UploadError("choose a file to upload")
     for upload in uploads:
         await run_in_threadpool(_store, request, settings, racket_id, upload, cap)
-    return back(f"/r/{racket_id}#dossier")
+    return back(f"/r/{racket_id}?ok=Uploaded#setup")
 
 
 def _store(

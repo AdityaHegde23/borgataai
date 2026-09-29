@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
@@ -43,7 +44,15 @@ def board_fragment(request: Request) -> Response:
 @router.get("/fragments/family", response_class=HTMLResponse)
 def family_fragment(request: Request) -> Response:
     with db(request) as conn:
-        return render(request, "_family.html", {"family": queries.family_view(conn)})
+        shell = queries.shell(conn)
+        return render(request, "_family.html", {"family": shell["family"], "shell": shell})
+
+
+@router.get("/fragments/sidebar", response_class=HTMLResponse)
+def sidebar_fragment(request: Request, at: str = "/") -> Response:
+    """The live sidebar: rackets with their badges (refreshed on every ledger change)."""
+    with db(request) as conn:
+        return render(request, "_sidebar.html", {"shell": queries.shell(conn), "at": at})
 
 
 @router.post("/rackets/survey", response_class=HTMLResponse)
@@ -98,7 +107,7 @@ def enlist_racket(
     except EnlistError as exc:
         ctx = _home(request, add_path=racket_path, draft=form, add_problems=exc.problems)
         return render(request, "home.html", ctx, status_code=400)
-    return back(f"/r/{racket.id}")
+    return back(f"/r/{racket.id}?ok={quote('Racket enlisted')}#setup")
 
 
 def _draft_form(draft: Draft) -> dict[str, Any]:

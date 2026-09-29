@@ -60,7 +60,7 @@ def test_add_racket_flow(settings: Settings, make_repo: MakeRepo) -> None:
         "base_branch": "main",
     }
     done = books.post("/rackets/enlist", form)
-    assert done.status_code == 303 and done.headers["location"] == "/r/shop"
+    assert done.status_code == 303 and done.headers["location"].startswith("/r/shop?ok=")
     row = books.racket("shop")
     assert row["name"] == "Shop" and row["blessed"] == 0
     assert books.ledger("racket_enlisted")[0]["actor"] == "don"

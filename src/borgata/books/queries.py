@@ -341,3 +341,51 @@ def setup_checklist(
         },
         {"done": tasks > 0, "title": "First task added", "hint": f"{tasks} tasks"},
     ]
+
+
+def shell(conn: sqlite3.Connection) -> dict[str, Any]:
+    """What every page's sidebar and top bar show: rackets with live badges, family state."""
+    counts: dict[str, dict[str, int]] = {}
+    for sql, key in (
+        (
+            "SELECT racket_id, COUNT(*) FROM sitdowns WHERE status='open' GROUP BY racket_id",
+            "sitdowns",
+        ),
+        (
+            "SELECT racket_id, COUNT(*) FROM hits WHERE status='running' GROUP BY racket_id",
+            "running",
+        ),
+        (
+            "SELECT racket_id, COUNT(*) FROM jobs WHERE status='in_review' GROUP BY racket_id",
+            "review",
+        ),
+        (
+            "SELECT racket_id, COUNT(*) FROM jobs WHERE status IN ('blocked','failed') "
+            "GROUP BY racket_id",
+            "blocked",
+        ),
+    ):
+        for racket_id, n in conn.execute(sql):
+            counts.setdefault(racket_id or "", {})[key] = n
+    rackets = []
+    for r in rackets_repo.list_all(conn):
+        rackets.append(
+            {
+                "id": r.id,
+                "name": r.name,
+                "priority": r.priority,
+                "status": r.status,
+                "blessed": r.blessed,
+                **counts.get(r.id, {}),
+            }
+        )
+    rackets.sort(key=lambda r: (r["status"] == "archived", r["priority"], r["name"].lower()))
+    usage = state.get_json(conn, "bank_usage") or {}
+    seven = (usage.get("seven_day") or {}).get("utilization") if isinstance(usage, dict) else None
+    return {
+        "rackets": rackets,
+        "family": family_view(conn),
+        "bank_util": seven if isinstance(seven, int | float) else None,
+        "review_total": sum(r.get("review", 0) for r in rackets),
+        "sitdown_total": sum(r.get("sitdowns", 0) for r in rackets),
+    }

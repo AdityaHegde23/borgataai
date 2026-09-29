@@ -1,49 +1,34 @@
-<section class="panel family" id="family"
-         hx-get="/fragments/family" hx-trigger="sse:ledger" hx-swap="outerHTML">
-  <h2>Family</h2>
-  <div class="control">
-    <div>
-      <strong>Lay low</strong>
-      {% if family.lying_low %}<span class="badge warn">lying low</span>
-      {% else %}<span class="badge ok">working</span>{% endif %}
-      <p class="muted small">Global pause: no new hits are dispatched.</p>
-    </div>
-    <div class="buttons">
-      {% if family.lying_low %}
-        <form method="post" action="/family/lay-low">
-          <input type="hidden" name="on" value="0">
-          <button>Back to work</button>
-        </form>
-      {% else %}
-        <form method="post" action="/family/lay-low">
-          <input type="hidden" name="on" value="1">
-          <button>Lay low</button>
-        </form>
-        <form method="post" action="/family/lay-low"
-              onsubmit="return confirm('Lay low now and kill every running hit?')">
-          <input type="hidden" name="on" value="1">
-          <input type="hidden" name="now" value="1">
-          <button class="danger">Lay low now</button>
-        </form>
-      {% endif %}
-    </div>
-  </div>
-  <div class="control">
-    <div>
-      <strong>The Bank</strong>
-      {% if family.bank_open %}<span class="badge ok">open</span>
-      {% else %}<span class="badge warn">closed</span>{% endif %}
-      <p class="muted small">Claude crew today: {{ family.claude_spend_today | usd }}.
-        Closed means local crew only.</p>
-    </div>
-    <div class="buttons">
-      <form method="post" action="/family/bank">
-        {% if family.bank_open %}
-          <input type="hidden" name="state" value="closed"><button>Close the Bank</button>
-        {% else %}
-          <input type="hidden" name="state" value="open"><button>Open the Bank</button>
-        {% endif %}
-      </form>
-    </div>
-  </div>
-</section>
+{% set fam = shell.family if shell is defined and shell else family %}
+<div class="row" id="family" style="gap: 8px"
+     hx-get="/fragments/family" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  <form method="post" action="/family/bank" class="inline"
+        title="{% if fam.bank_open %}Claude crew allowed{% else %}Closed: local crew only{% endif %}">
+    {% if fam.bank_open %}
+      <input type="hidden" name="state" value="closed">
+      <button class="pill" aria-label="Close the Bank"><span class="led"></span>Bank
+        {% if shell is defined and shell and shell.bank_util is not none %}
+          <span class="meter"><i style="width: {{ (shell.bank_util * 100) | round | int }}%"></i></span>{{ (shell.bank_util * 100) | round | int }}%
+        {% endif %}<span class="muted">· Close the Bank</span></button>
+    {% else %}
+      <input type="hidden" name="state" value="open">
+      <button class="pill warn"><span class="led"></span>Bank closed <span class="muted">· Open the Bank</span></button>
+    {% endif %}
+  </form>
+  {% if fam.lying_low %}
+    <form method="post" action="/family/lay-low" class="inline">
+      <input type="hidden" name="on" value="0">
+      <button class="pill warn"><span class="led"></span>lying low · Back to work</button>
+    </form>
+  {% else %}
+    <form method="post" action="/family/lay-low" class="inline">
+      <input type="hidden" name="on" value="1">
+      <button class="pill" title="Pause: no new hits are dispatched"><span class="led"></span>working · Lay low</button>
+    </form>
+    <form method="post" action="/family/lay-low" class="inline"
+          onsubmit="return confirm('Lay low now and kill every running hit?')">
+      <input type="hidden" name="on" value="1">
+      <input type="hidden" name="now" value="1">
+      <button class="pill bad" title="Pause and stop running hits">Lay low now</button>
+    </form>
+  {% endif %}
+</div>

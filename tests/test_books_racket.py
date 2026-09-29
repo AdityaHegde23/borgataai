@@ -38,7 +38,7 @@ def test_racket_page(books: Books) -> None:
 
 def test_set_flags(books: Books) -> None:
     res = books.post("/r/alpha/flags", FLAGS)
-    assert res.status_code == 303 and res.headers["location"] == "/r/alpha"
+    assert res.status_code == 303 and res.headers["location"].startswith("/r/alpha?ok=")
     row = books.racket()
     assert (row["priority"], row["crew"], row["consigliere_crew"]) == ("P1", "claude", "local")
     assert row["blessed"] == 1 and row["allow_escalation"] == 1
@@ -116,7 +116,7 @@ def test_add_job(books: Books) -> None:
     (w,) = books.whispers("job_added")
     assert (w["racket_id"], w["job_id"]) == ("alpha", job["id"])
     assert books.ledger("job_added")[0]["job_id"] == job["id"]
-    assert "Fix login" in books.get("/r/alpha/fragments/live").text
+    assert "Fix login" in books.get("/r/alpha/fragments/kanban").text
 
     assert books.post("/r/alpha/jobs", {"title": "  "}).status_code == 400
     assert books.post("/r/alpha/jobs", {"title": "x", "priority": "9"}).status_code == 400
@@ -212,3 +212,38 @@ def test_blessing_from_the_books_creates_the_onboarding_job(books: Books) -> Non
     rows = books.conn.execute("SELECT title FROM jobs WHERE racket_id = 'alpha'").fetchall()
     assert [r["title"] for r in rows if r["title"].startswith("Onboarding")] != []
     assert len([r for r in rows if r["title"].startswith("Onboarding")]) == 1
+
+
+def test_flags_set_git_author(books: Books) -> None:
+    form = {**FLAGS, "author_name": "Don Corleone", "author_email": "don@client.example"}
+    assert books.post("/r/alpha/flags", form).status_code == 303
+    git = json.loads(books.racket()["settings"])["git"]
+    assert (git["author_name"], git["author_email"]) == ("Don Corleone", "don@client.example")
+    assert 'value="don@client.example"' in books.get("/r/alpha").text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"author_name": "Don", "author_email": ""},
+        {"author_name": "", "author_email": "don@client.example"},
+        {"author_name": "Don", "author_email": "not-an-email"},
+    ],
+)
+def test_git_author_rejected(books: Books, bad: dict[str, str]) -> None:
+    assert books.post("/r/alpha/flags", {**FLAGS, **bad}).status_code == 400
+    assert "author_email" not in json.loads(books.racket()["settings"])["git"]
+
+
+def test_racket_page_shell(books: Books) -> None:
+    page = books.get("/r/alpha").text
+    for text in ('id="sidebar"', 'data-racket="alpha"', 'id="kanban"', 'id="new-task"'):
+        assert text in page
+    side = books.get("/fragments/sidebar?at=/r/alpha")
+    assert side.status_code == 200 and 'data-racket="alpha"' in side.text
+
+
+def test_actions_land_on_their_tab(books: Books) -> None:
+    res = books.post("/r/alpha/jobs", {"title": "Fix login", "priority": "3"})
+    assert res.headers["location"].endswith("#board") and "?ok=" in res.headers["location"]
+    assert books.post("/r/alpha/pause", {}).headers["location"].endswith("#board")

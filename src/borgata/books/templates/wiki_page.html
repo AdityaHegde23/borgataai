@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} · {{ racket_id }}{% endblock %}
+{% block crumbs %}<a href="/">Home</a> / <a href="/r/{{ racket_id }}#setup">{{ racket_id }}</a> / wiki / {{ name }}{% endblock %}
 {% block content %}
-<p class="crumbs small"><a href="/r/{{ racket_id }}#dossier">{{ racket_id }}</a> / wiki / {{ name }}</p>
 <div class="racket-grid">
   <article class="panel main-col wiki">
     <div class="wiki-head">

@@ -1,158 +1,86 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ racket.name }}{% endblock %}
+{% block crumbs %}<a href="/">Home</a> / {{ racket.name }}{% endblock %}
 {% block content %}
+{% set done_steps = setup | selectattr("done") | list | length %}
 <div class="racket-head">
-  <h1>{{ racket.name }} <span class="muted small mono">{{ racket.id }}</span></h1>
+  <h1>{{ racket.name }}</h1>
+  <span class="id">{{ racket.id }}</span>
   <span class="pri pri-{{ racket.priority }}">{{ racket.priority }}</span>
-  <span class="badge st-{{ racket.status }}">{{ racket.status }}</span>
-  {% if racket.blessed %}<span class="badge ok">blessed</span>{% else %}<span class="badge">unblessed</span>{% endif %}
+  <span class="badge st-{{ racket.status }}{% if racket.status != 'active' %} warn{% endif %}">{{ racket.status }}</span>
+  {% if racket.blessed %}<span class="badge ok">{{ icon("check") }} blessed</span>{% else %}<span class="badge">unblessed</span>{% endif %}
   <span class="badge">{{ racket.trade }}</span>
-  <span class="badge">{{ racket.front }}</span>
+  <span class="badge">{{ icon("git") }} {{ racket.front }}</span>
   <span class="spacer"></span>
+  <button class="primary" type="button" onclick="borgataOpen('new-task')">{{ icon("plus") }} New task</button>
   {% if racket.status == "active" %}
-    <form method="post" action="/r/{{ racket.id }}/pause"><button>Pause</button></form>
+    <form method="post" action="/r/{{ racket.id }}/pause" class="inline"><button>{{ icon("pause") }} Pause</button></form>
   {% elif racket.status == "paused" %}
-    <form method="post" action="/r/{{ racket.id }}/resume"><button class="primary">Resume</button></form>
+    <form method="post" action="/r/{{ racket.id }}/resume" class="inline"><button class="primary">{{ icon("play") }} Resume</button></form>
   {% endif %}
 </div>
 {% if racket.description %}<p class="muted">{{ racket.description }}</p>{% endif %}
 
-<div class="racket-grid">
-  <div class="main-col">
+<nav class="tabs" aria-label="Racket sections">
+  <a href="#board" data-tab="board">Board</a>
+  <a href="#setup" data-tab="setup">Setup &amp; dossier <span class="count">{{ done_steps }}/{{ setup | length }}</span></a>
+  <a href="#activity" data-tab="activity">Activity</a>
+  <a href="#sitdowns" data-tab="sitdowns">Sit-downs{% if sitdowns %} <span class="count" style="background: var(--bad-soft); color: var(--bad)">{{ sitdowns | length }}</span>{% endif %}</a>
+  <a href="#settings" data-tab="settings">{{ icon("settings") }} Settings</a>
+</nav>
+
+{# ------------------------------------------------------------------ Board #}
+<section class="tab" id="tab-board">
+  {% include "_kanban.html" %}
+</section>
+
+{# ------------------------------------------------------------------ Setup & dossier #}
+<section class="tab" id="tab-setup">
+  <div class="grid-2">
     <section class="panel setup" id="setup">
       <h2>Setup</h2>
-      <ul class="checklist">
+      <div class="progress"><i style="width: {{ (done_steps / (setup | length) * 100) | round | int }}%"></i></div>
+      <ol class="stepper">
         {% for step in setup %}
-        <li class="{{ 'done' if step.done else 'todo' }}">{{ '✓' if step.done else '○' }}
-          <strong>{{ step.title }}</strong> <span class="muted small">{{ step.hint }}</span></li>
+        <li class="{{ 'done' if step.done else 'todo' }}">
+          <span class="ic">{% if step.done %}✓{% else %}{{ loop.index }}{% endif %}</span>
+          <div><strong>{{ step.title }}</strong><div class="muted small">{{ step.hint }}</div></div>
+        </li>
         {% endfor %}
-      </ul>
-      <form method="post" action="/r/{{ racket.id }}/open-folder" class="inline">
-        <input type="hidden" name="which" value="raw"><button>Open docs folder in Finder</button>
-      </form>
-    </section>
-    <section class="panel board" id="board">
-      <h2>Tasks</h2>
-      <div class="columns">
-        {% for col in board %}
-        <div class="column"><h3>{{ col.title }} <span class="count">{{ col.jobs | length }}</span></h3>
-          {% for j in col.jobs %}
-          <div class="card">
-            <div>{{ j.title }}</div>
-            <div class="muted small">p{{ j.priority }} · {{ j.status }}{% if j.attempts %} · {{ j.attempts }} tries{% endif %}</div>
-            {% if j.local_review %}<a href="/r/{{ racket.id }}/review/{{ j.id }}">Review</a>
-            {% elif j.pr_url %}<a href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">PR</a>{% endif %}
-          </div>
-          {% endfor %}
-        </div>
-        {% endfor %}
+      </ol>
+      <div class="row">
+        <form method="post" action="/r/{{ racket.id }}/open-folder" class="inline">
+          <input type="hidden" name="which" value="raw"><button>{{ icon("folder") }} Open docs folder in Finder</button>
+        </form>
+        <form method="post" action="/r/{{ racket.id }}/open-folder" class="inline">
+          <input type="hidden" name="which" value="repo"><button class="ghost">Open repo</button>
+        </form>
       </div>
-    </section>
-    {% if sitdowns %}
-    <section class="panel sitdowns" id="sitdowns">
-      <h2>Sit-downs <span class="count">{{ sitdowns | length }}</span></h2>
-      {% for s in sitdowns %}
-        <div class="sitdown u-{{ s.urgency }}">
-          <p class="question">{{ s.question }}</p>
-          <p class="muted small">{{ s.urgency }} · {{ s.created_at | ts }}{% if s.job_id %} · job <span class="mono">{{ s.job_id }}</span>{% endif %}</p>
-          {% if s.context %}<div class="context">{{ s.context }}</div>{% endif %}
-          <form method="post" action="/r/{{ racket.id }}/sitdowns/{{ s.id }}/answer">
-            {% if s.options %}
-              <div class="options">
-                {% for o in s.options %}
-                  <button type="button" class="option"
-                          onclick="this.form.answer.value = this.dataset.v" data-v="{{ o }}">{{ o }}</button>
-                {% endfor %}
-              </div>
-            {% endif %}
-            <textarea name="answer" rows="3" required placeholder="Your answer"></textarea>
-            <button class="primary">Answer</button>
-          </form>
-        </div>
-      {% endfor %}
-    </section>
-    {% endif %}
-
-    <section class="panel">
-      <h2>Add job</h2>
-      <form method="post" action="/r/{{ racket.id }}/jobs" class="add-job">
-        <input name="title" required maxlength="200" placeholder="Title">
-        <textarea name="description" rows="3" placeholder="What needs doing, in detail"></textarea>
-        <div class="row">
-          <label>Priority
-            <select name="priority">
-              {% for p in range(1, 6) %}<option value="{{ p }}"{% if p == 3 %} selected{% endif %}>{{ p }}</option>{% endfor %}
-            </select>
-          </label>
-          <label class="check"><input type="checkbox" name="critical"> Critical (Claude crew)</label>
-          <span class="spacer"></span>
-          <button class="primary">Add job</button>
-        </div>
-      </form>
-    </section>
-
-    {% include "_racket_live.html" %}
-  </div>
-
-  <aside class="side-col">
-    <section class="panel">
-      <h2>Flags</h2>
-      <form method="post" action="/r/{{ racket.id }}/flags" class="flags">
-        <label class="check"><input type="checkbox" name="blessed"{% if racket.blessed %} checked{% endif %}> Blessed</label>
-        <label>Priority
-          <select name="priority">
-            {% for p in ["P1", "P2", "P3", "P4"] %}<option{% if p == racket.priority %} selected{% endif %}>{{ p }}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Crew
-          <select name="crew">
-            {% for c in ["local", "claude"] %}<option{% if c == racket.crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Consigliere crew
-          <select name="consigliere_crew">
-            {% for c in ["local", "claude"] %}<option{% if c == racket.consigliere_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="allow_escalation"{% if racket.allow_escalation %} checked{% endif %}> Allow escalation</label>
-        <label>Deadline <input type="date" name="deadline" value="{{ racket.deadline or '' }}"></label>
-        <label>Associates <input name="associates" value="{{ racket.associates | join(', ') }}" placeholder="comma, separated"></label>
-        <button class="primary">Save flags</button>
-      </form>
-    </section>
-
-    <section class="panel paths">
-      <h2>Paths</h2>
-      <dl>
-        <dt>Racket</dt><dd><a class="mono" href="{{ links.racket }}">{{ racket.racket_path }}</a></dd>
-        <dt>Dossier</dt><dd><a class="mono" href="{{ links.dossier }}">{{ racket.dossier_path }}</a></dd>
-        <dt>Context</dt><dd class="mono">{{ racket.context_path }}</dd>
-        <dt>Rules</dt><dd class="mono">{{ racket.rules_path }}</dd>
-      </dl>
-      <p class="muted small">Last progress {{ meta.last_progress_at | ts }} · enlisted {{ meta.created_at | ts }}</p>
     </section>
 
     <section class="panel dossier" id="dossier">
       <h2>Dossier</h2>
-      <h3>raw/</h3>
+      <h3>raw/ — your documents</h3>
       <form method="post" action="/r/{{ racket.id }}/raw" enctype="multipart/form-data" class="upload">
-        <input type="file" name="files" multiple required>
-        <button>Upload</button>
-        <p class="muted small">Up to {{ upload_max_mb }} MB each. Existing files are never overwritten.</p>
+        <div class="dropzone">{{ icon("upload") }}<div><strong>Drop files here</strong> or click to choose</div>
+          <div class="small">Up to {{ upload_max_mb }} MB each · existing files are never overwritten · no secrets</div></div>
+        <input type="file" name="files" multiple required hidden>
+        <noscript><button>Upload</button></noscript>
       </form>
       <ul class="files">
-        {% for f in raw_files %}<li><span class="mono">{{ f.name }}</span> <span class="muted small">{{ f.size | bytes }}</span></li>
+        {% for f in raw_files %}<li>{{ icon("folder") }}<span class="mono">{{ f.name }}</span><span class="spacer"></span><span class="muted small">{{ f.size | bytes }}</span></li>
         {% else %}<li class="muted small">No files yet.</li>{% endfor %}
       </ul>
-      <h3>wiki/</h3>
+      <h3 style="margin-top: 14px">wiki/ — the knowledge base</h3>
       <ul class="files">
         {% for p in pages %}<li><a href="/r/{{ racket.id }}/wiki/{{ p }}">{{ p }}</a></li>
-        {% else %}<li class="muted small">No pages yet.</li>{% endfor %}
+        {% else %}<li class="muted small">No pages yet. Onboarding builds them.</li>{% endfor %}
       </ul>
       {% if lint is not none %}
-        <h3>Last lint</h3>
+        <h3 style="margin-top: 14px">Last lint</h3>
         {% if lint %}
-          <ul class="lint">
+          <ul class="lint small">
             {% for item in lint %}
               <li>{% if item is mapping %}{% for k, v in item.items() %}<span class="muted">{{ k }}:</span> {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}{{ item }}{% endif %}</li>
             {% endfor %}
@@ -160,6 +88,125 @@
         {% else %}<p class="muted small">No findings.</p>{% endif %}
       {% endif %}
     </section>
-  </aside>
-</div>
+  </div>
+  <section class="panel paths">
+    <h2>Paths</h2>
+    <dl>
+      <dt>Racket</dt><dd><a class="mono" href="{{ links.racket }}">{{ racket.racket_path }}</a></dd>
+      <dt>Dossier</dt><dd><a class="mono" href="{{ links.dossier }}">{{ racket.dossier_path }}</a></dd>
+      <dt>Context</dt><dd class="mono">{{ racket.context_path }}</dd>
+      <dt>Rules</dt><dd class="mono">{{ racket.rules_path }}</dd>
+    </dl>
+    <p class="muted small">Last progress {{ meta.last_progress_at | ts }} · enlisted {{ meta.created_at | ts }}</p>
+  </section>
+</section>
+
+{# ------------------------------------------------------------------ Activity #}
+<section class="tab" id="tab-activity">
+  {% include "_racket_live.html" %}
+</section>
+
+{# ------------------------------------------------------------------ Sit-downs #}
+<section class="tab" id="tab-sitdowns">
+  <section class="panel sitdowns" id="sitdowns">
+    <h2>Sit-downs <span class="count">{{ sitdowns | length }}</span></h2>
+    {% for s in sitdowns %}
+      <div class="sitdown u-{{ s.urgency }}">
+        <p class="question">{{ s.question }}</p>
+        <p class="muted small">{{ s.urgency }} · {{ s.created_at | ts }}{% if s.job_id %} · job <span class="mono">{{ s.job_id }}</span>{% endif %}</p>
+        {% if s.context %}<pre class="log">{{ s.context }}</pre>{% endif %}
+        <form method="post" action="/r/{{ racket.id }}/sitdowns/{{ s.id }}/answer" class="stack" style="gap: 8px">
+          {% if s.options %}
+            <div class="options">
+              {% for o in s.options %}
+                <button type="button" class="option"
+                        onclick="this.form.answer.value = this.dataset.v" data-v="{{ o }}">{{ o }}</button>
+              {% endfor %}
+            </div>
+          {% endif %}
+          <textarea name="answer" rows="3" required placeholder="Your answer"></textarea>
+          <div class="row"><span class="spacer"></span><button class="primary">Answer</button></div>
+        </form>
+      </div>
+    {% else %}
+      <p class="muted">Nothing needs your decision right now.</p>
+    {% endfor %}
+  </section>
+</section>
+
+{# ------------------------------------------------------------------ Settings #}
+<section class="tab" id="tab-settings">
+  <section class="panel" id="settings">
+    <h2>{{ icon("settings") }} Settings</h2>
+    <form method="post" action="/r/{{ racket.id }}/flags" class="flags settings">
+      <div class="setting">
+        <div class="what"><strong>Blessed</strong><p>Agents only work on blessed rackets. Blessing creates the onboarding job.</p></div>
+        <div class="how check"><label class="switch"><input type="checkbox" name="blessed"{% if racket.blessed %} checked{% endif %} aria-label="Blessed"><span></span></label></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Priority</strong><p>P1: business-critical — Capos always run on Claude (Opus). P2–P4: local first, Claude when the local lane is busy and the weekly budget allows.</p></div>
+        <div class="how"><select name="priority" aria-label="Priority">
+          {% for p in ["P1", "P2", "P3", "P4"] %}<option{% if p == racket.priority %} selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Capo crew</strong><p>Who writes the code by default. <em>claude</em> makes Claude the floor for every job.</p></div>
+        <div class="how"><select name="crew" aria-label="Capo crew">
+          {% for c in ["local", "claude"] %}<option{% if c == racket.crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Consigliere crew</strong><p>The model that plans and reviews for this racket. <em>claude</em> needs an Anthropic API key in the Keychain; otherwise it runs locally.</p></div>
+        <div class="how"><select name="consigliere_crew" aria-label="Consigliere crew">
+          {% for c in ["local", "claude"] %}<option{% if c == racket.consigliere_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Allow escalation</strong><p>After two local failures a job may move to Claude. Off: it stops and asks you instead.</p></div>
+        <div class="how check"><label class="switch"><input type="checkbox" name="allow_escalation"{% if racket.allow_escalation %} checked{% endif %} aria-label="Allow escalation"><span></span></label></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Deadline</strong><p>Moves the racket up the queue; a P1 racket with open work near its deadline alerts you.</p></div>
+        <div class="how"><input type="date" name="deadline" value="{{ racket.deadline or '' }}" aria-label="Deadline"></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Associates</strong><p>MCP tools this racket's Capos may use (from config/associates.toml), comma separated.</p></div>
+        <div class="how"><input name="associates" value="{{ racket.associates | join(', ') }}" placeholder="comma, separated" aria-label="Associates"></div>
+      </div>
+      {% set git = racket.settings.get("git") or {} %}
+      <div class="setting">
+        <div class="what"><strong>Commit as</strong><p>For client repos: the name and email on Borgata's commits. Leave both empty to use your git config.</p></div>
+        <div class="how stack" style="gap: 6px">
+          <input name="author_name" value="{{ git.get('author_name') or '' }}" placeholder="Name" aria-label="Git author name">
+          <input name="author_email" type="email" value="{{ git.get('author_email') or '' }}" placeholder="you@client.com" aria-label="Git author email">
+        </div>
+      </div>
+      <div class="row" style="margin-top: 14px"><span class="spacer"></span><button class="primary">Save settings</button></div>
+    </form>
+  </section>
+</section>
+
+{# ------------------------------------------------------------------ New task modal #}
+<dialog id="new-task" aria-label="New task">
+  <form method="post" action="/r/{{ racket.id }}/jobs" class="add-job">
+    <div class="dhead">{{ icon("plus") }}<strong>New task in {{ racket.name }}</strong><span class="spacer"></span>
+      <button class="ghost sm" type="button" onclick="borgataClose('new-task')">Close</button></div>
+    <div class="dbody">
+      <label>Title <input name="title" required maxlength="200" placeholder="What should get done" autofocus></label>
+      <label>Details <textarea name="description" rows="5" placeholder="What needs doing, in detail: acceptance criteria, links, files"></textarea></label>
+      <div class="row">
+        <label style="width: 140px">Priority
+          <select name="priority">
+            {% for p in range(1, 6) %}<option value="{{ p }}"{% if p == 3 %} selected{% endif %}>{{ p }}{% if p == 1 %} (highest){% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check" style="margin-top: 18px"><input type="checkbox" name="critical"> Critical <span class="hint">forces Claude</span></label>
+      </div>
+    </div>
+    <div class="dfoot">
+      <button type="button" onclick="borgataClose('new-task')">Cancel</button>
+      <button class="primary">Add task</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}

@@ -37,6 +37,12 @@ def db(request: Request) -> Iterator[sqlite3.Connection]:
 def render(
     request: Request, name: str, context: dict[str, Any], *, status_code: int = 200
 ) -> HTMLResponse:
+    """Render a page or fragment; full pages also get the app shell (sidebar, top bar)."""
+    if not name.startswith("_") and "shell" not in context:
+        from borgata.books import queries
+
+        with db(request) as conn:
+            context = {**context, "shell": queries.shell(conn)}
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 

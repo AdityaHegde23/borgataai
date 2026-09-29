@@ -1,10 +1,10 @@
 <div id="questions" hx-get="/fragments/questions" hx-trigger="sse:ledger" hx-swap="outerHTML">
   {% for q in questions %}
   <div class="qa">
-    <p class="small"><strong>You:</strong> {{ q.question }} <span class="muted">{{ q.created_at | ts }}</span></p>
+    <p class="small you"><strong>You</strong> · <span class="muted">{{ q.created_at | ts }}</span><br>{{ q.question }}</p>
     {% if q.answer %}
-      <div class="prose small"><strong>Underboss:</strong> {{ q.answer }}
-        {% if q.answered_by == "template" %}<span class="muted">(model unavailable — status from templates)</span>{% endif %}</div>
+      <div class="answer small"><strong>Underboss:</strong> {{ q.answer }}
+        {% if q.answered_by == "template" %}<div class="muted">(model unavailable — status from templates)</div>{% endif %}</div>
     {% else %}
       <p class="muted small">Waiting for the Underboss…</p>
     {% endif %}

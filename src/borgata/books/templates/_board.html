@@ -13,41 +13,42 @@
   <div class="column">
     <h4>{{ label }} <span class="count">{{ jobs | length }}</span></h4>
     <ul class="cards">
-      {% for job in jobs[:6] %}{{ card(job) }}{% endfor %}
-      {% if jobs | length > 6 %}<li class="more muted small">+{{ jobs | length - 6 }} more</li>{% endif %}
+      {% for job in jobs[:4] %}{{ card(job) }}{% endfor %}
+      {% if jobs | length > 4 %}<li class="more muted small">+{{ jobs | length - 4 }} more</li>{% endif %}
+      {% if not jobs %}<li class="muted small">—</li>{% endif %}
     </ul>
   </div>
 {%- endmacro %}
 <section id="board" class="board"
          hx-get="/fragments/board" hx-trigger="sse:ledger" hx-swap="outerHTML">
-  {% if not rows %}
-    <div class="empty">
-      <h3>No rackets yet</h3>
-      <p class="muted">Paste a repo path in <strong>Add racket</strong> above. It is enlisted unblessed;
-        set its flags and bless it on its page when ready.</p>
-    </div>
-  {% endif %}
+  {% if rows %}
+  <div class="page-head" style="margin: 0 0 12px"><h2>Rackets</h2></div>
+  <div class="grid-3">
   {% for row in rows %}
     {% set r = row.racket %}
-    <article class="racket-row{% if r.status == 'archived' %} archived{% endif %}">
+    <article class="rcard{% if r.status == 'archived' %} archived{% endif %}">
       <header>
         <a class="racket-name" href="/r/{{ r.id }}">{{ r.name }}</a>
         <span class="pri pri-{{ r.priority }}">{{ r.priority }}</span>
-        <span class="badge st-{{ r.status }}">{{ r.status }}</span>
-        {% if r.blessed %}<span class="badge ok">blessed</span>{% else %}<span class="badge">unblessed</span>{% endif %}
+        <span class="spacer"></span>
+        {% if not r.blessed %}<span class="badge">unblessed</span>{% endif %}
+        {% if r.status != "active" %}<span class="badge warn st-{{ r.status }}">{{ r.status }}</span>{% endif %}
+      </header>
+      <div class="row" style="gap: 6px">
         <span class="badge">crew {{ r.crew }}</span>
         {% if r.deadline %}<span class="badge">due {{ r.deadline }}</span>{% endif %}
-        <span class="spacer"></span>
         {% if row.sitdowns_open %}<a class="badge alert" href="/r/{{ r.id }}#sitdowns">{{ row.sitdowns_open }} sit-down{{ "s" if row.sitdowns_open != 1 }}</a>{% endif %}
         {% if row.blocked %}<span class="badge warn">{{ row.blocked }} blocked</span>{% endif %}
         {% if row.stale %}<span class="badge warn">stale</span>{% endif %}
         {% if row.running_hits %}<span class="badge live">{{ row.running_hits }} running</span>{% endif %}
-      </header>
+      </div>
       <div class="columns">
         {{ column("Done today", row.done_today) }}
         {{ column("In progress", row.in_progress) }}
-        {{ column("Upcoming", row.upcoming) }}
+        {{ column("Up next", row.upcoming) }}
       </div>
     </article>
   {% endfor %}
+  </div>
+  {% endif %}
 </section>
