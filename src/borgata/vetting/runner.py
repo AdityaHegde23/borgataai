@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import structlog
 
+from borgata import gitident
 from borgata.config import VettingSettings
 from borgata.models import Racket
 from borgata.plugins.protocols import Trade, VettingStep, VettingStepSpec
@@ -49,6 +50,12 @@ def run_vetting(
     cfg = settings or VettingSettings()
     turf = turf_path.resolve()
     base_sha, head_sha = _safe_resolve(turf, base), _safe_resolve(turf, "HEAD")
+    reports: list[StepReport] = []
+    try:  # commands that commit do so as the racket's identity (D-025)
+        identity = tuple(gitident.identity_env(racket).items())
+    except gitident.IdentityError as exc:
+        identity = ()
+        reports.append(_failed("git_identity", "runner", str(exc)))
     context = VettingStepSpec(
         name="",
         base=base_sha,
@@ -56,8 +63,8 @@ def run_vetting(
         branch=branch,
         branch_prefix=str(_git_settings(racket).get("branch_prefix", "agent/")),
         allowed_paths=tuple(allowed_paths),
+        env=identity,
     )
-    reports: list[StepReport] = []
     if base_sha is None or head_sha is None:
         missing = f"base {base!r}" if base_sha is None else "HEAD"
         reports.append(_failed("refs", "refs", f"{missing} does not resolve to a commit in {turf}"))
@@ -162,6 +169,7 @@ def _with_context(spec: VettingStepSpec, context: VettingStepSpec) -> VettingSte
         branch=context.branch,
         branch_prefix=context.branch_prefix,
         allowed_paths=context.allowed_paths,
+        env=context.env,
     )
 
 

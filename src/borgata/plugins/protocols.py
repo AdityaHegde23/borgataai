@@ -37,6 +37,8 @@ class VettingStepSpec:
     branch: str | None = None  # expected job branch (set by the runner)
     branch_prefix: str | None = None  # the racket's git.branch_prefix (set by the runner)
     allowed_paths: tuple[str, ...] = ()  # the contract's path globs; empty = any (set by runner)
+    # Explicit extra environment for commands: the racket's git identity (set by the runner).
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,10 +47,30 @@ class VettingResult:
     output: str  # trimmed by the runner; never contains a secret value
 
 
+PrStateName = Literal["open", "merged", "rejected", "changes_requested"]
+
+
 @dataclass(frozen=True)
 class PrState:
-    state: Literal["open", "merged", "rejected"]
+    """What the front says about a PR. `changes_requested`: still open, but a reviewer asked
+    for changes (D-027); `review` identifies that request, so the engine acts on it once."""
+
+    state: PrStateName
     feedback: str | None = None
+    review: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskRef:
+    """An open task on the front (e.g. a labelled GitHub issue) that can become a job (D-029).
+
+    `ticket` is the job's ticket, e.g. `#45`."""
+
+    ticket: str
+    title: str
+    body: str = ""
+    url: str = ""
+    labels: tuple[str, ...] = ()
 
 
 @runtime_checkable
@@ -84,12 +106,32 @@ class Crew(Protocol):
 
 @runtime_checkable
 class Front(Protocol):
-    """A git host: opens PRs and reports their state."""
+    """A git host: opens PRs and reports their state.
+
+    Optional methods, called only if a front has them (`PrUpdater`, `TaskLister` below):
+    - `update_pr(repo, branch, base, pr_url) -> str`: push the job branch to an open PR
+      (after changes were requested) and return its URL; without it `open_pr` is used.
+    - `list_tasks(repo, label) -> list[TaskRef]`: open tasks carrying `label` (D-029).
+    """
 
     name: str
 
     def open_pr(self, repo: Path, branch: str, base: str, title: str, body: str) -> str: ...
     def pr_state(self, pr_url: str) -> PrState: ...
+
+
+@runtime_checkable
+class PrUpdater(Protocol):
+    """Optional front method: push the job branch to its already-open PR."""
+
+    def update_pr(self, repo: Path, branch: str, base: str, pr_url: str) -> str: ...
+
+
+@runtime_checkable
+class TaskLister(Protocol):
+    """Optional front method: open tasks with a label, to import as jobs (D-029)."""
+
+    def list_tasks(self, repo: Path, label: str) -> list[TaskRef]: ...
 
 
 @runtime_checkable

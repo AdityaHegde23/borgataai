@@ -1,8 +1,9 @@
 """The `cmd` vetting step: one shell command from a trade or a manifest, run in the turf.
 
 `/bin/sh -c <cmd>` with the turf as working directory, no stdin, and an environment built
-from the vetting allowlist only. It runs in its own process group so a timeout kills the
-whole tree (test runners, build daemons), not just the shell. Passes on exit code 0.
+from the vetting allowlist only, plus the racket's git identity if it has one (D-025).
+It runs in its own process group so a timeout kills the whole tree (test runners, build
+daemons), not just the shell. Passes on exit code 0.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ class CmdStep:
         proc = subprocess.Popen(
             ["/bin/sh", "-c", spec.cmd],
             cwd=turf,
-            env=build_env(),
+            env={**build_env(), **dict(spec.env)},  # identity added explicitly (D-025)
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

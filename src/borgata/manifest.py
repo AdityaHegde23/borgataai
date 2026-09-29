@@ -19,7 +19,10 @@ from pydantic import (
     StringConstraints,
     ValidationError,
     field_validator,
+    model_validator,
 )
+
+from borgata.gitident import EMAIL_PATTERN, NAME_MAX, NAME_PATTERN
 
 MANIFEST_RELPATH = Path(".borgata") / "racket.yaml"
 
@@ -55,6 +58,25 @@ class Paths(_Strict):
 class Git(_Strict):
     base_branch: Annotated[str, StringConstraints(min_length=1)]
     branch_prefix: str = "agent/"
+    # Who Borgata's commits are authored and committed as (D-025); both or neither.
+    author_name: (
+        Annotated[
+            str,
+            StringConstraints(
+                min_length=1, max_length=NAME_MAX, strip_whitespace=True, pattern=NAME_PATTERN
+            ),
+        ]
+        | None
+    ) = None
+    author_email: (
+        Annotated[str, StringConstraints(pattern=EMAIL_PATTERN, max_length=254)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _identity_pair(self) -> Git:
+        if (self.author_name is None) != (self.author_email is None):
+            raise ValueError("git.author_name and git.author_email must be set together")
+        return self
 
 
 class VettingCmd(_Strict):
@@ -85,6 +107,14 @@ class OldJobs(_Strict):
         return [_relative_path(s) for s in v]
 
 
+class ImportIssues(_Strict):
+    """Import open tasks carrying this label from the racket's front as jobs (D-029)."""
+
+    label: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.:/-]{0,49}$")] = (
+        "borgata"
+    )
+
+
 class Manifest(_Strict):
     id: Slug
     name: Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
@@ -104,12 +134,14 @@ class Manifest(_Strict):
     capo_tools: CapoTools = CapoTools()
     limits: Limits = Limits()
     old_jobs: OldJobs = OldJobs()
+    import_issues: ImportIssues | None = None
 
     def settings_json(self) -> dict[str, object]:
-        """The `rackets.settings` JSON column: git, vetting, capo_tools, limits, old_jobs."""
+        """The `rackets.settings` JSON column: git, vetting, capo_tools, limits, old_jobs,
+        import_issues."""
         return self.model_dump(
             mode="json",
-            include={"git", "vetting", "capo_tools", "limits", "old_jobs"},
+            include={"git", "vetting", "capo_tools", "limits", "old_jobs", "import_issues"},
             exclude_none=True,
         )
 

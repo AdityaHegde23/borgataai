@@ -234,20 +234,51 @@ def job_add(
     description: Annotated[str | None, typer.Option(help="What needs doing, in detail.")] = None,
     priority: Annotated[int, typer.Option(min=1, max=5, help="1 = highest.")] = 3,
     critical: Annotated[bool, typer.Option(help="Forces the Claude crew.")] = False,
+    ticket: Annotated[
+        str | None, typer.Option(help="Outside reference, e.g. PROJ-123 or #45.")
+    ] = None,
 ) -> None:
-    """Add a job to a racket (until the Books exist)."""
+    """Add a job to a racket."""
     with _db(_settings()) as conn, transaction(conn):
         racket = rackets_repo.get(conn, racket_id)
         if racket is None:
             raise _fail(f"no racket {racket_id!r}")
         if racket.status == "archived":
             raise _fail(f"racket {racket_id!r} is archived")
-        job = jobs_repo.create(
-            conn, racket_id, title, description=description, priority=priority, critical=critical
-        )
+        try:
+            job = jobs_repo.create(
+                conn,
+                racket_id,
+                title,
+                description=description,
+                priority=priority,
+                critical=critical,
+                ticket=ticket,
+            )
+        except ValueError as exc:
+            raise _fail(str(exc)) from exc
         ledger.write(conn, "don", "job_added", racket_id=racket_id, job_id=job.id)
         whispers.add(conn, "job_added", racket_id=racket_id, job_id=job.id)
     typer.echo(f"added {job.id} to {racket_id}: {title}")
+
+
+@job_app.command("import")
+def job_import(
+    racket_id: str,
+    label: Annotated[str, typer.Option(help="Import open tasks with this label.")] = "borgata",
+) -> None:
+    """Import open tasks from the racket's git host (e.g. labelled GitHub issues) as jobs."""
+    from borgata.importer import import_tasks
+
+    with _db(_settings()) as conn:
+        racket = rackets_repo.get(conn, racket_id)
+        if racket is None:
+            raise _fail(f"no racket {racket_id!r}")
+        try:
+            created = import_tasks(conn, racket, get_registry(), label, actor="don")
+        except Exception as exc:
+            raise _fail(f"import failed: {exc}") from exc
+    typer.echo(f"imported {len(created)} tasks into {racket_id}")
 
 
 @job_app.command("list")

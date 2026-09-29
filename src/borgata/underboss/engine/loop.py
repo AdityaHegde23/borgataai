@@ -30,7 +30,7 @@ from typing import cast
 
 import structlog
 
-from borgata import bank
+from borgata import bank, importer
 from borgata.capo import escalation
 from borgata.capo.dispatcher import (
     OUTPUT,
@@ -52,7 +52,7 @@ from borgata.db.tx import transaction
 from borgata.dossier import lint as dossier_lint
 from borgata.dossier import racket_namespace
 from borgata.models import CrewName, Job, Racket
-from borgata.plugins.protocols import Front, Trade
+from borgata.plugins.protocols import Front, PrState, Trade
 from borgata.plugins.registry import Registry
 from borgata.underboss.agent import morning_word
 from borgata.underboss.engine import control, p1, queue, rules
@@ -69,6 +69,7 @@ WAKE_TYPES = frozenset(
     {
         "pr_merged",
         "pr_rejected",
+        "pr_changes_requested",
         "job_added",
         "hit_finished",
         "sitdown_answered",
@@ -129,6 +130,7 @@ class TickReport:
     started: list[str] = field(default_factory=list)
     ticks: list[str] = field(default_factory=list)
     p1: list[str] = field(default_factory=list)
+    imported: list[str] = field(default_factory=list)
     boss: list[str] = field(default_factory=list)
     prs: list[str] = field(default_factory=list)
     enqueued: list[str] = field(default_factory=list)
@@ -175,6 +177,7 @@ class Engine:
             bank.maybe_reopen(conn, now)
         self._racket_rules(conn, now)
         self._poll_prs(conn, now, report)
+        self._import_tasks(conn, now, report)
         self._p1(conn, now, report)  # P1s fire even while lying low
         if not family.lying_low(conn):
             self._wake_underboss(conn, now, report)
@@ -429,6 +432,24 @@ class Engine:
         self.spawn_boss(self.settings, hit_id)
         report.boss.append(hit_id)
 
+    def _import_tasks(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        """Hourly: open tasks labelled for Borgata on each racket's front become jobs (D-029)."""
+        last = _parse(family.get(conn, "tasks_imported_at"))
+        if last and now - last < timedelta(hours=1):
+            return
+        with transaction(conn):
+            family.put(conn, "tasks_imported_at", _iso(now))
+        for racket in rackets_repo.list_all(conn):
+            label = importer.label_for(racket)
+            if not label or not racket.blessed or racket.status != "active":
+                continue
+            try:
+                report.imported += importer.import_tasks(
+                    conn, racket, self.registry, label, actor=ACTOR
+                )
+            except Exception as exc:  # host down or CLI missing: try again next hour
+                log.warning("task_import_failed", racket=racket.id, error=str(exc)[:200])
+
     def _poll_prs(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
         """Merged PRs finish their job; rejected ones go back to the Consigliere (§8.1)."""
         last = _parse(family.get(conn, "prs_polled_at"))
@@ -450,31 +471,56 @@ class Engine:
             except Exception as exc:  # host down, auth expired: try again next poll
                 log.warning("pr_poll_failed", job=row["id"], error=str(exc)[:200])
                 continue
-            if state.state == "open":
-                continue
-            with transaction(conn):
-                if state.state == "merged":
-                    jobs_repo.set_status(conn, row["id"], "done")
-                    rackets_repo.touch_progress(conn, racket.id)
-                    kickups.add(conn, racket.id, "done", "A PR was merged.")
-                    whispers.add(conn, "pr_merged", racket_id=racket.id, job_id=row["id"])
-                else:
-                    jobs_repo.set_status(conn, row["id"], "ready")
-                    family.put(
-                        conn,
-                        f"pr_feedback:{row['id']}",
-                        (state.feedback or "PR closed without feedback.")[:4000],
-                    )
-                    whispers.add(conn, "pr_rejected", racket_id=racket.id, job_id=row["id"])
-                ledger.write(
-                    conn,
-                    ACTOR,
-                    f"pr_{state.state}",
-                    racket_id=racket.id,
-                    job_id=row["id"],
-                    detail={"url": row["pr_url"]},
+            if self._pr_changed(conn, racket, row["id"], row["pr_url"], state):
+                report.prs.append(row["id"])
+
+    def _pr_changed(
+        self, conn: sqlite3.Connection, racket: Racket, job_id: str, pr_url: str, state: PrState
+    ) -> bool:
+        """Apply one PR's state. `changes_requested` sends the job back like a rejection but
+        keeps its PR, so the next push updates it (D-027); each request is acted on once."""
+        seen_key = f"pr_review_seen:{job_id}"
+        kind = getattr(state, "state", None)
+        if kind == "open":
+            if family.get(conn, seen_key) is not None:  # the request was dealt with
+                with transaction(conn):
+                    family.delete(conn, seen_key)
+            return False
+        if kind == "changes_requested" and family.get(conn, seen_key) == (state.review or ""):
+            return False  # already sent back for this review; waiting for a new one
+        if kind not in ("merged", "rejected", "changes_requested"):
+            log.warning("pr_state_unknown", job=job_id, state=str(kind)[:50])
+            return False
+        with transaction(conn):
+            if kind == "merged":
+                jobs_repo.set_status(conn, job_id, "done")
+                rackets_repo.touch_progress(conn, racket.id)
+                kickups.add(conn, racket.id, "done", "A PR was merged.")
+                whispers.add(conn, "pr_merged", racket_id=racket.id, job_id=job_id)
+                family.delete(conn, seen_key)
+            else:
+                jobs_repo.set_status(conn, job_id, "ready")
+                fallback = (
+                    "Changes were requested on the PR."
+                    if kind == "changes_requested"
+                    else "PR closed without feedback."
                 )
-            report.prs.append(row["id"])
+                family.put(conn, f"pr_feedback:{job_id}", (state.feedback or fallback)[:4000])
+                if kind == "changes_requested":
+                    family.put(conn, seen_key, state.review or "")
+                    whispers.add(conn, "pr_changes_requested", racket_id=racket.id, job_id=job_id)
+                else:
+                    family.delete(conn, seen_key)
+                    whispers.add(conn, "pr_rejected", racket_id=racket.id, job_id=job_id)
+            ledger.write(
+                conn,
+                ACTOR,
+                f"pr_{kind}",
+                racket_id=racket.id,
+                job_id=job_id,
+                detail={"url": pr_url},
+            )
+        return True
 
     def _racket_rules(self, conn: sqlite3.Connection, now: datetime) -> None:
         for racket in rackets_repo.list_all(conn):
