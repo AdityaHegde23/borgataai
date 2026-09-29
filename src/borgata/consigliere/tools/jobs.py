@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from borgata import tickets
 from borgata.consigliere import guards
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.tools.base import Tool, as_text
@@ -102,6 +103,7 @@ class CreateJob(BaseModel):
     description: str = Field("", max_length=4000)
     parent_id: str | None = None
     priority: int = Field(3, ge=1, le=5)
+    ticket: str | None = Field(None, description="Outside reference, e.g. PROJ-123 or #45")
 
 
 def create_job(ctx: TickContext, a: CreateJob) -> str:
@@ -109,6 +111,10 @@ def create_job(ctx: TickContext, a: CreateJob) -> str:
     if a.parent_id:
         guards.own_job(ctx, a.parent_id)
     guards.clean_text(ctx, a.title + "\n" + a.description, "job text", 4200)
+    try:
+        ticket = tickets.clean(a.ticket)
+    except tickets.TicketError as exc:
+        raise guards.GuardError(str(exc)) from exc
     with transaction(ctx.conn):
         job = jobs_repo.create(
             ctx.conn,
@@ -118,6 +124,7 @@ def create_job(ctx: TickContext, a: CreateJob) -> str:
             source="consigliere",
             priority=a.priority,
             parent_id=a.parent_id,
+            ticket=ticket,
         )
         ledger.write(ctx.conn, ctx.actor, "job_created", racket_id=ctx.racket.id, job_id=job.id)
         whispers.add(ctx.conn, "job_added", racket_id=ctx.racket.id, job_id=job.id)

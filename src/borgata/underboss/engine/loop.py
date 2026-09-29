@@ -30,7 +30,7 @@ from typing import cast
 
 import structlog
 
-from borgata import bank
+from borgata import bank, importer
 from borgata.capo import escalation
 from borgata.capo.dispatcher import (
     OUTPUT,
@@ -130,6 +130,7 @@ class TickReport:
     started: list[str] = field(default_factory=list)
     ticks: list[str] = field(default_factory=list)
     p1: list[str] = field(default_factory=list)
+    imported: list[str] = field(default_factory=list)
     boss: list[str] = field(default_factory=list)
     prs: list[str] = field(default_factory=list)
     enqueued: list[str] = field(default_factory=list)
@@ -176,6 +177,7 @@ class Engine:
             bank.maybe_reopen(conn, now)
         self._racket_rules(conn, now)
         self._poll_prs(conn, now, report)
+        self._import_tasks(conn, now, report)
         self._p1(conn, now, report)  # P1s fire even while lying low
         if not family.lying_low(conn):
             self._wake_underboss(conn, now, report)
@@ -429,6 +431,24 @@ class Engine:
             ledger.write(conn, ACTOR, "underboss_woken", detail={"hit": hit_id, "reasons": reasons})
         self.spawn_boss(self.settings, hit_id)
         report.boss.append(hit_id)
+
+    def _import_tasks(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
+        """Hourly: open tasks labelled for Borgata on each racket's front become jobs (D-029)."""
+        last = _parse(family.get(conn, "tasks_imported_at"))
+        if last and now - last < timedelta(hours=1):
+            return
+        with transaction(conn):
+            family.put(conn, "tasks_imported_at", _iso(now))
+        for racket in rackets_repo.list_all(conn):
+            label = importer.label_for(racket)
+            if not label or not racket.blessed or racket.status != "active":
+                continue
+            try:
+                report.imported += importer.import_tasks(
+                    conn, racket, self.registry, label, actor=ACTOR
+                )
+            except Exception as exc:  # host down or CLI missing: try again next hour
+                log.warning("task_import_failed", racket=racket.id, error=str(exc)[:200])
 
     def _poll_prs(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
         """Merged PRs finish their job; rejected ones go back to the Consigliere (§8.1)."""

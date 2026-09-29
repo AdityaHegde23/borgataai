@@ -166,7 +166,12 @@ def rebase(turf: Turf, identity_env: dict[str, str]) -> Rebase:
     On conflict the rebase is aborted and the turf left as it was; the conflicting files
     are returned so the Capo can be sent back with them.
     """
-    env = {**_env(), **identity_env, "GIT_EDITOR": "true", "GIT_SEQUENCE_EDITOR": "true"}
+    env = {
+        **_env(),
+        **(identity_env or _fallback_committer(turf)),
+        "GIT_EDITOR": "true",
+        "GIT_SEQUENCE_EDITOR": "true",
+    }
     try:
         out = _git(
             turf.path,
@@ -187,6 +192,18 @@ def rebase(turf: Turf, identity_env: dict[str, str]) -> Rebase:
     files = [line for line in conflicts.stdout.splitlines() if line]
     _git(turf.path, "rebase", "--abort", check=False)
     return Rebase(False, files, (out.stdout + out.stderr)[-2000:])
+
+
+def _fallback_committer(turf: Turf) -> dict[str, str]:
+    """No racket identity: if git has no user configured either, commit the rebase as the
+    branch's own author, so replaying commits can't fail on 'please tell me who you are'."""
+    if _git(turf.path, "config", "user.email", check=False).returncode == 0:
+        return {}
+    out = _git(turf.path, "log", "-1", "--format=%an%n%ae", check=False)
+    lines = out.stdout.splitlines()
+    if out.returncode != 0 or len(lines) < 2:
+        return {}
+    return {"GIT_COMMITTER_NAME": lines[0], "GIT_COMMITTER_EMAIL": lines[1]}
 
 
 def _has_ref(repo: Path, ref: str) -> bool:
