@@ -32,6 +32,7 @@ BUILTINS: dict[PluginKind, dict[str, str]] = {
     "fronts": {
         "github": "borgata.fronts.github:GitHubFront",
         "azure_devops": "borgata.fronts.azure_devops:AzureDevOpsFront",
+        "local": "borgata.fronts.local:LocalFront",
     },
     "wire_channels": {
         "imessage": "borgata.wire.imessage:IMessageChannel",

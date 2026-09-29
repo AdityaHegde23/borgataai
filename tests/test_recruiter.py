@@ -29,7 +29,7 @@ def _ledger(db: sqlite3.Connection, action: str) -> list[sqlite3.Row]:
         ("https://org@dev.azure.com/org/proj/_git/repo", "azure_devops"),
         ("https://org.visualstudio.com/proj/_git/repo", "azure_devops"),
         ("https://gitlab.example.com/me/repo.git", None),
-        (None, None),
+        (None, "local"),
     ],
 )
 def test_survey_drafts_fields_from_the_repo(
@@ -41,7 +41,7 @@ def test_survey_drafts_fields_from_the_repo(
     assert draft.fields["trade"] == "generic"
     assert draft.fields["git"] == {"base_branch": "main"}
     assert draft.fields.get("front") == front
-    assert bool(draft.notes) == (front is None)
+    assert bool(draft.notes) == (front in (None, "local"))
     assert not draft.from_manifest
 
 
@@ -60,8 +60,7 @@ def test_survey_rejects_non_repos_and_subfolders(tmp_path: Path, make_repo: Make
     with pytest.raises(EnlistError, match="not a folder"):
         survey(tmp_path / "nowhere")
     (tmp_path / "plain").mkdir()
-    with pytest.raises(EnlistError, match="not a git repository"):
-        survey(tmp_path / "plain")
+    assert survey(tmp_path / "plain").needs_git  # plain folders: git on request (D-030)
     sub = make_repo() / "src"
     sub.mkdir()
     with pytest.raises(EnlistError, match="not the repository root"):

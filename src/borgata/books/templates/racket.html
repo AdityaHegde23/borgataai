@@ -19,6 +19,35 @@
 
 <div class="racket-grid">
   <div class="main-col">
+    <section class="panel setup" id="setup">
+      <h2>Setup</h2>
+      <ul class="checklist">
+        {% for step in setup %}
+        <li class="{{ 'done' if step.done else 'todo' }}">{{ '✓' if step.done else '○' }}
+          <strong>{{ step.title }}</strong> <span class="muted small">{{ step.hint }}</span></li>
+        {% endfor %}
+      </ul>
+      <form method="post" action="/r/{{ racket.id }}/open-folder" class="inline">
+        <input type="hidden" name="which" value="raw"><button>Open docs folder in Finder</button>
+      </form>
+    </section>
+    <section class="panel board" id="board">
+      <h2>Tasks</h2>
+      <div class="columns">
+        {% for col in board %}
+        <div class="column"><h3>{{ col.title }} <span class="count">{{ col.jobs | length }}</span></h3>
+          {% for j in col.jobs %}
+          <div class="card">
+            <div>{{ j.title }}</div>
+            <div class="muted small">p{{ j.priority }} · {{ j.status }}{% if j.attempts %} · {{ j.attempts }} tries{% endif %}</div>
+            {% if j.local_review %}<a href="/r/{{ racket.id }}/review/{{ j.id }}">Review</a>
+            {% elif j.pr_url %}<a href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">PR</a>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
     {% if sitdowns %}
     <section class="panel sitdowns" id="sitdowns">
       <h2>Sit-downs <span class="count">{{ sitdowns | length }}</span></h2>

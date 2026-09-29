@@ -275,3 +275,69 @@ def questions(conn: sqlite3.Connection, limit: int = 5) -> list[dict[str, Any]]:
         (limit,),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+BOARD_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("todo", "To do", ("backlog", "ready")),
+    ("doing", "In progress", ("in_progress", "vetting")),
+    ("review", "Review", ("in_review",)),
+    ("blocked", "Needs you", ("blocked", "sitdown", "failed")),
+    ("done", "Done", ("done",)),
+)
+
+
+def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any]]:
+    """The racket's jobs as kanban columns (cancelled jobs are hidden; Done shows the last 20)."""
+    rows = conn.execute(
+        "SELECT * FROM jobs WHERE racket_id = ? AND status != 'cancelled' "
+        "ORDER BY priority, created_at",
+        (racket_id,),
+    ).fetchall()
+    columns = []
+    for key, title, statuses in BOARD_COLUMNS:
+        jobs = [dict(r) for r in rows if r["status"] in statuses]
+        if key == "done":
+            jobs = sorted(jobs, key=lambda j: j.get("done_at") or "", reverse=True)[:20]
+        for j in jobs:
+            j["local_review"] = bool(j.get("pr_url") and str(j["pr_url"]).startswith("local://"))
+        columns.append({"key": key, "title": title, "jobs": jobs})
+    return columns
+
+
+def setup_checklist(
+    conn: sqlite3.Connection, racket: Any, raw_count: int, page_count: int
+) -> list[dict[str, Any]]:
+    """Where a newly added racket stands: dossier, docs, blessing, onboarding, tasks."""
+    onboarding = conn.execute(
+        "SELECT status FROM jobs WHERE racket_id = ? AND title LIKE 'Onboarding:%'",
+        (racket.id,),
+    ).fetchone()
+    tasks = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE racket_id = ? AND title NOT LIKE 'Onboarding:%'",
+        (racket.id,),
+    ).fetchone()[0]
+    return [
+        {
+            "done": racket.dossier_path.is_dir(),
+            "title": "Dossier folder created",
+            "hint": "raw/ for your documents, wiki/ for the knowledge base",
+        },
+        {
+            "done": raw_count > 0,
+            "title": "Business and context documents added",
+            "hint": "optional — drop specs, briefs, notes into raw/",
+        },
+        {
+            "done": bool(racket.blessed),
+            "title": "Blessed",
+            "hint": "agents only work on blessed rackets",
+        },
+        {
+            "done": bool(onboarding and onboarding["status"] in ("done", "in_review"))
+            or page_count > 2,
+            "title": "Knowledge base built",
+            "hint": f"onboarding: {onboarding['status'] if onboarding else 'starts when blessed'}"
+            f" · {page_count} wiki pages",
+        },
+        {"done": tasks > 0, "title": "First task added", "hint": f"{tasks} tasks"},
+    ]
