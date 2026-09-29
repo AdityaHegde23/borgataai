@@ -128,6 +128,31 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Why:** Don asked for #55; §3.2 "later: answers Don's 'what's going on?' questions".
 **Undo:** `books/hitlog.py`, `routes/hits.py` hit page, `questions` table, `answer_don`.
 
+### D-025 · 2026-09-28 · Per-racket commit identity
+**Decision:** a racket may set `git.author_name` and `git.author_email` (manifest or settings, both or neither, validated: one line, no angle brackets, a real email shape). When set, Capo hits, vetting commands and Borgata's rebases get explicit `GIT_AUTHOR_*` / `GIT_COMMITTER_*` on top of their allowlisted env (never inherited); a half-set or malformed identity refuses the hit rather than commit under the wrong name. Without one, git's own config applies; if git has none either, a rebase commits as the branch's own author.
+**Why:** client repos must see client-identity commits, not Don's personal email.
+**Undo:** `src/borgata/gitident.py`.
+
+### D-026 · 2026-09-28 · Work always starts from, and lands on, a fresh base
+**Decision:** with an `origin`, the turf's base is fetched (`origin/<base>`, failures logged, never fatal) and new job branches start from it. Before a PR, the branch is rebased onto a fresh `origin/<base>` if it fell behind and vetting runs again on the new HEAD (the vetting-on-HEAD guard still holds); a conflict aborts the rebase, leaves the turf clean and refuses the PR with the conflicting files as feedback. Rackets without a remote are left alone.
+**Why:** big client repos move fast; stale PRs waste review time.
+**Undo:** `capo/turf.py` `fetch_base`/`rebase`, `actions._refresh_for_pr`.
+
+### D-027 · 2026-09-28 · "Changes requested" reviews come back as work
+**Decision:** a new PR state `changes_requested` — GitHub `reviewDecision: CHANGES_REQUESTED`, Azure DevOps reviewer vote −5 — sends the job back to `ready` with the review as feedback while keeping its PR; each review is acted on once. The next `open_pr` for a job with an open PR pushes the branch to that PR instead of opening another.
+**Why:** most client feedback arrives as requested changes, not closed PRs.
+**Undo:** `fronts/*.parse_pr_state`, the engine's `_poll_prs`.
+
+### D-028 · 2026-09-28 · Tickets on jobs
+**Decision:** jobs carry an optional `ticket` (e.g. `PROJ-123`, `#45`; restricted characters, migration 007). A ticketed job's branch is `<prefix><ticket-slug>-<job-id>` and its PR title is prefixed `[<ticket>] `. `borgata job add --ticket`, and the Consigliere's `create_job` takes one.
+**Why:** client trackers link work by ticket.
+**Undo:** `src/borgata/tickets.py`.
+
+### D-029 · 2026-09-28 · Import tasks from the git host
+**Decision:** fronts may implement `list_tasks(repo, label)` (GitHub: labelled open issues; Azure DevOps: work items). A racket with `import_issues: {label: …}` gets its open labelled tasks imported hourly by the engine (and on demand, `borgata job import <racket> [--label]`) as `don`-sourced jobs with the ticket and a link, each task once (tracked in family `imported_tasks:<racket>` and by ticket).
+**Why:** Don plans client work in the client's tracker; Borgata should pick it up without copy-paste.
+**Undo:** `src/borgata/importer.py`.
+
 ### D-030 · 2026-09-26 · Plain folders can be rackets (git set up at Don's request)
 **Decision:** any folder can be added. If it isn't a git repository, the Add racket form offers "Initialise git here" (on by default, CLI `--init-git`): Borgata runs `git init` on `main`, adds a `.gitignore` for secrets and bulky folders (`.env*`, keys, `node_modules/`, `.venv/`, …) if there is none, and makes a first commit of what's there. That is the one write into a racket folder outside a Capo branch, and only when Don ticks it. Rackets with no remote get the new `local` front. The Books have a folder browser (directories under Don's home only). "Start now" (on by default) blesses the racket on enlist, creates the onboarding job and wakes its Consigliere; onboarding on a new or near-empty folder builds `context`/`questions` from `raw/` and asks Don what the project is for instead of inventing. Trades are guessed from `pyproject.toml` / `package.json`.
 **Why:** Don: side projects are plain folders; adding a racket should lead straight into its setup.

@@ -22,8 +22,9 @@ def template(conn: sqlite3.Connection, now: datetime | None = None) -> str:
     ).fetchall()
     if waiting:
         total = sum(w["n"] for w in waiting)
-        lines.append(f"Waiting for your review: {total} "
-                     f"({', '.join(f'{w[0]} {w[1]}' for w in waiting)})")
+        lines.append(
+            f"Waiting for your review: {total} ({', '.join(f'{w[0]} {w[1]}' for w in waiting)})"
+        )
         lines.append("")
     for r in rackets_repo.list_all(conn):
         if r.status == "archived" or not r.blessed:
