@@ -403,3 +403,20 @@ def test_naive_now_is_utc(db: sqlite3.Connection) -> None:
     racket(db)
     sitdown(db, "s1", "alpha", age_h=5)
     assert rules(evaluate(db, NOW.replace(tzinfo=None), CFG)) == ["sitdown"]
+
+
+# --- paused rackets are silent (D-033) ---------------------------------------------------
+
+
+def test_paused_racket_raises_no_work_alerts(db: sqlite3.Connection) -> None:
+    racket(db, status="paused", deadline=(NOW + timedelta(hours=2)).date().isoformat())
+    sitdown(db, "s1", "alpha", age_h=9)
+    job(db, "j1", status="failed", critical=1, crew_used="claude")
+    family(db, "bank", "closed")
+    assert evaluate(db, NOW, CFG) == []
+
+
+def test_paused_racket_still_reports_a_secret(db: sqlite3.Connection) -> None:
+    racket(db, status="paused")
+    ledger_row(db, "omerta_finding", "alpha", NOW - timedelta(seconds=5), '{"match": "AKIA..."}')
+    assert rules(evaluate(db, NOW, CFG)) == ["omerta"]

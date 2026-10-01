@@ -4,3 +4,6 @@
 - [Routing rules](borgata-routing-rules.md) — P1 Capos on Opus, P2-P4 mixed, weekly limit via Claude Code, Ollama keep-alive 10m
 - [Build status](build-status.md) — everything merged to main; backlog #51-58 low priority
 - [Merge authorization](merge-authorization.md) — Don wants Claude to merge Borgata PRs; use REST API, target main, no stacks
+- [Decide, don't ask](decide-dont-ask.md) — take the recommended option and keep going; asking cost a lost day
+- [Handoff: quiet + UI work](handoff-quiet-ui.md) — resume point on feat-ui-2026: done items, next steps
+- [Local session rules](local-session-rules.md) — on the local model: no parallel subagents, queue them

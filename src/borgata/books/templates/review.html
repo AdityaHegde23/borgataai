@@ -1,22 +1,29 @@
 {% extends "base.html" %}
 {% block title %}Review {{ job.title }}{% endblock %}
+{% block crumbs %}<a href="/">Home</a> / <a href="/r/{{ racket.id }}#board">{{ racket.name }}</a> / Review{% endblock %}
 {% block content %}
-<section class="panel">
-  <h2>Review: {{ job.title }}</h2>
-  <p class="small muted"><a href="/r/{{ racket.id }}">{{ racket.name }}</a> · branch
-    <span class="mono">{{ review.branch }}</span> → <span class="mono">{{ review.base }}</span></p>
-  <h3>Commits</h3>
-  <ul class="mono small">{% for c in review.commits %}<li>{{ c }}</li>{% else %}<li>none</li>{% endfor %}</ul>
-  <pre class="log">{{ review.stat }}</pre>
-  <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/merge"
-        onsubmit="return confirm('Merge into {{ review.base }}?')">
-    <button class="primary">Merge into {{ review.base }}</button>
-  </form>
-  <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/send-back">
-    <textarea name="feedback" required placeholder="What should change?"></textarea>
-    <button>Send back</button>
-  </form>
-</section>
+<div class="racket-head">
+  <h1>Review: {{ job.title }}</h1>
+  <span class="badge"><span class="mono">{{ review.branch }}</span>&nbsp;→&nbsp;<span class="mono">{{ review.base }}</span></span>
+</div>
+<div class="grid-2">
+  <section class="panel">
+    <h2>Commits <span class="count">{{ review.commits | length }}</span></h2>
+    <ul class="mono small">{% for c in review.commits %}<li>{{ c }}</li>{% else %}<li>none</li>{% endfor %}</ul>
+    <pre class="log">{{ review.stat }}</pre>
+  </section>
+  <section class="panel">
+    <h2>Decision</h2>
+    <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/merge"
+          onsubmit="return confirm('Merge into {{ review.base }}?')">
+      <button class="primary">Merge into {{ review.base }}</button>
+    </form>
+    <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/send-back" class="stack" style="gap: 8px; margin-top: 14px">
+      <textarea name="feedback" rows="4" required placeholder="What should change?"></textarea>
+      <div class="row"><span class="spacer"></span><button>Send back</button></div>
+    </form>
+  </section>
+</div>
 <section class="panel">
   <h2>Diff</h2>
   <pre class="log diff">{{ review.diff }}</pre>

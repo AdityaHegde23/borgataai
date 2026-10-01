@@ -48,7 +48,9 @@ def test_add_racket_flow(settings: Settings, make_repo: MakeRepo) -> None:
     draft = books.post("/rackets/survey", {"path": str(repo)})
     assert draft.status_code == 200
     assert 'name="id" value="shop-front"' in draft.text
-    assert "<option selected>github</option>" in draft.text
+    # D-035: nothing is pushed until Don says so — the host is a hint, local is the default
+    assert "<option selected>local</option>" in draft.text
+    assert "origin is on github" in draft.text
     assert 'name="base_branch" value="main"' in draft.text
 
     form = {
@@ -60,7 +62,7 @@ def test_add_racket_flow(settings: Settings, make_repo: MakeRepo) -> None:
         "base_branch": "main",
     }
     done = books.post("/rackets/enlist", form)
-    assert done.status_code == 303 and done.headers["location"] == "/r/shop"
+    assert done.status_code == 303 and done.headers["location"].startswith("/r/shop?ok=")
     row = books.racket("shop")
     assert row["name"] == "Shop" and row["blessed"] == 0
     assert books.ledger("racket_enlisted")[0]["actor"] == "don"
@@ -82,7 +84,7 @@ def test_add_racket_problems(settings: Settings, make_repo: MakeRepo, tmp_path: 
 
     repo = make_repo("nohost", remote="https://gitlab.example.com/me/x.git")
     page = books.post("/rackets/survey", {"path": str(repo)})
-    assert "pick a front" in page.text and "pick one" in page.text
+    assert "a git host Borgata doesn" in page.text and "work stays local" in page.text
     form = {
         "racket_path": str(repo),
         "id": "nohost",

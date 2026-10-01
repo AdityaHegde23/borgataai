@@ -1,0 +1,36 @@
+{% from "_icons.html" import icon %}
+{% set path = at if at is defined and at else request.url.path %}
+<aside class="sidebar" id="sidebar"
+       hx-get="/fragments/sidebar?at={{ path | urlencode }}" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  <a class="brand" href="/"><span class="logo">B</span><span><strong>Borgata</strong><br><span>the Books</span></span></a>
+  <nav class="nav">
+    <a href="/"{% if path == "/" %} class="on"{% endif %}>{{ icon("home") }}<span class="name">Home</span>
+      <span class="pips">
+        {% if shell.review_total %}<span class="pip review" title="waiting for your review">{{ shell.review_total }}</span>{% endif %}
+        {% if shell.sitdown_total %}<span class="pip alert" title="sit-downs">{{ shell.sitdown_total }}</span>{% endif %}
+      </span></a>
+    <a href="/hits"{% if path.startswith("/hits") %} class="on"{% endif %}>{{ icon("zap") }}<span class="name">Hits</span></a>
+  </nav>
+  <div class="nav-label">Rackets</div>
+  <nav class="nav nav-rackets">
+    {% for r in shell.rackets %}
+      {% set here = path.startswith("/r/" ~ r.id ~ "/") or path == "/r/" ~ r.id %}
+      <a href="/r/{{ r.id }}" data-racket="{{ r.id }}" data-name="{{ r.name }}"
+         class="{% if here %}on{% endif %}{% if r.status == 'archived' or not r.blessed %} dim{% endif %}"
+         title="{{ r.name }} · {{ r.priority }} · {{ r.status }}{% if not r.blessed %} · unblessed{% endif %}">
+        <span class="dot {{ r.priority }}"></span>
+        <span class="name">{{ r.name }}</span>
+        <span class="pips">
+          {% if r.running %}<span class="pip live" title="running">{{ r.running }}</span>{% endif %}
+          {% if r.review %}<span class="pip review" title="in review">{{ r.review }}</span>{% endif %}
+          {% if r.sitdowns %}<span class="pip alert" title="sit-downs">{{ r.sitdowns }}</span>{% endif %}
+          {% if r.status == "paused" %}<span class="pip" title="paused">❚❚</span>{% endif %}
+        </span>
+      </a>
+    {% else %}
+      <p class="muted small" style="padding: 4px 10px">No rackets yet.</p>
+    {% endfor %}
+    <a class="add" href="/#add-racket">{{ icon("plus") }}<span>Add racket</span></a>
+  </nav>
+  <div class="foot">Press <kbd>⌘K</kbd> to jump anywhere.</div>
+</aside>

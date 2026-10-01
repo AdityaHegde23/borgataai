@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
@@ -16,6 +16,9 @@ from borgata.config import EngineSettings, OldJobsSettings, Settings
 from borgata.db.connection import connect
 from borgata.db.migrate import migrate
 from borgata.models import Job
+
+if TYPE_CHECKING:
+    from borgata.recruiter import Draft
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = REPO_ROOT / "migrations"
@@ -177,7 +180,7 @@ def family(
     git = ["git", "-C", str(repo), "-c", "user.name=don", "-c", "user.email=don@example.com"]
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
-    racket = enlist(db, survey(repo), get_registry(), settings.dossiers_root)
+    racket = enlist(db, pushing(survey(repo)), get_registry(), settings.dossiers_root)
     # A local bare repo stands in for the host, so fresh-base fetches (D-026) stay offline.
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
@@ -186,3 +189,10 @@ def family(
     (racket.dossier_path / "wiki" / "context.md").write_text("business context\n")
     rackets_repo.set_blessed(db, "demo", True)
     return Family(db, settings, repo, home)
+
+
+def pushing(draft: Draft) -> Draft:
+    """A racket Don has said is worth pushing: its detected host becomes its front (D-035)."""
+    if draft.detected_front:
+        draft.fields["front"] = draft.detected_front
+    return draft

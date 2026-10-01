@@ -16,10 +16,13 @@ ANSWER_CAP = 3000
 MAX_BOOST_H = 24
 
 
-def racket(ctx: UnderbossContext, racket_id: str) -> Racket:
+def racket(ctx: UnderbossContext, racket_id: str, *, paused_ok: bool = False) -> Racket:
+    """A live racket. Paused ones are off limits (D-033) unless the tool is resume itself."""
     r = rackets_repo.get(ctx.conn, racket_id)
     if r is None or r.status == "archived":
         raise Refusal(f"no racket {racket_id!r}")
+    if r.status == "paused" and not paused_ok:
+        raise Refusal(f"{r.id} is paused: leave it alone until it is resumed")
     return r
 
 

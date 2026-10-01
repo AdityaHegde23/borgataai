@@ -12,6 +12,8 @@ from urllib.parse import quote, urlsplit
 from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markdown_it import MarkdownIt
+from markupsafe import Markup
 
 from borgata.config import Settings
 from borgata.db.connection import connect
@@ -37,6 +39,12 @@ def db(request: Request) -> Iterator[sqlite3.Connection]:
 def render(
     request: Request, name: str, context: dict[str, Any], *, status_code: int = 200
 ) -> HTMLResponse:
+    """Render a page or fragment; full pages also get the app shell (sidebar, top bar)."""
+    if not name.startswith("_") and "shell" not in context:
+        from borgata.books import queries
+
+        with db(request) as conn:
+            context = {**context, "shell": queries.shell(conn)}
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -86,6 +94,13 @@ def web_url(value: str | None) -> str:
     return value if value and urlsplit(value).scheme in ("http", "https") else "#"
 
 
+def fmt_md(value: str | None) -> Markup:
+    """Agent-written text as markdown; raw HTML stays escaped (html=False)."""
+    return Markup(_md.render(value or ""))
+
+
+_md = MarkdownIt("commonmark", {"html": False, "breaks": True})
+
 templates.env.filters.update(
-    ts=fmt_ts, duration=fmt_duration, usd=fmt_usd, bytes=fmt_bytes, web_url=web_url
+    ts=fmt_ts, duration=fmt_duration, usd=fmt_usd, bytes=fmt_bytes, web_url=web_url, md=fmt_md
 )

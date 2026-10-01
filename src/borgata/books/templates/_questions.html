@@ -1,13 +1,17 @@
-<div id="questions" hx-get="/fragments/questions" hx-trigger="sse:ledger" hx-swap="outerHTML">
-  {% for q in questions %}
+<div id="questions" class="thread" hx-get="/fragments/questions" hx-trigger="sse:ledger" hx-swap="outerHTML">
+  {% for q in questions | reverse %}
   <div class="qa">
-    <p class="small"><strong>You:</strong> {{ q.question }} <span class="muted">{{ q.created_at | ts }}</span></p>
+    <div class="msg you"><div class="bubble">{{ q.question }}</div><div class="when">{{ q.created_at | ts }}</div></div>
     {% if q.answer %}
-      <div class="prose small"><strong>Underboss:</strong> {{ q.answer }}
-        {% if q.answered_by == "template" %}<span class="muted">(model unavailable — status from templates)</span>{% endif %}</div>
+      <div class="msg them"><div class="orb sm" aria-hidden="true"></div>
+        <div><div class="bubble prose" data-typewriter="q-{{ q.id }}">{{ q.answer | md }}</div>
+        {% if q.answered_by == "template" %}<div class="when">model unavailable — status from templates</div>{% endif %}</div></div>
     {% else %}
-      <p class="muted small">Waiting for the Underboss…</p>
+      <div class="msg them"><div class="orb sm thinking" aria-hidden="true"></div>
+        <div class="bubble typing" aria-label="Waiting for the Underboss…"><i></i><i></i><i></i><span class="sr">Waiting for the Underboss…</span></div></div>
     {% endif %}
   </div>
+  {% else %}
+  <p class="muted small empty">No questions yet. Try one of these.</p>
   {% endfor %}
 </div>

@@ -51,7 +51,7 @@ def test_phase0_flow(make_repo: MakeRepo) -> None:
         "JOBS",
         "HITS",
     ]
-    assert row.split() == ["alpha", "P3", "no", "active", "local", "generic", "github", "0", "0"]
+    assert row.split() == ["alpha", "P3", "no", "active", "local", "generic", "local", "0", "0"]
 
     assert _run("bless", "alpha") == (0, "blessed alpha\n")
     assert _run("bless", "alpha") == (0, "alpha is already blessed\n")
@@ -60,21 +60,22 @@ def test_phase0_flow(make_repo: MakeRepo) -> None:
     assert code == 1 and "no racket 'ghost'" in out
 
 
-def test_enlist_prompts_for_missing_front_and_confirms(make_repo: MakeRepo) -> None:
+def test_enlist_with_a_front_and_confirms(make_repo: MakeRepo) -> None:
     repo = make_repo("beta", remote="https://gitlab.example.com/me/x.git")
     _run("db", "migrate")
-    code, out = _run("enlist", str(repo), "--id", "b", stdin="azure_devops\ny\n")
+    code, out = _run("enlist", str(repo), "--id", "b", "--front", "azure_devops", stdin="y\n")
     assert code == 0, out
     assert "enlisted b (unblessed)" in out
     row = _run("roll-call")[1].splitlines()[1].split()
     assert (row[0], row[6]) == ("b", "azure_devops")
 
 
-def test_enlist_with_yes_needs_a_front(make_repo: MakeRepo) -> None:
+def test_enlist_stays_local_unless_told(make_repo: MakeRepo) -> None:
     repo = make_repo("gamma", remote="https://gitlab.example.com/me/x.git")
     _run("db", "migrate")
     code, out = _run("enlist", str(repo), "--yes")
-    assert code == 1 and "--front is required" in out
+    assert code == 0, out
+    assert _run("roll-call")[1].splitlines()[1].split()[6] == "local"
 
 
 def test_enlist_declined_writes_nothing(make_repo: MakeRepo) -> None:

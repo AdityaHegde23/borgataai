@@ -9,6 +9,7 @@ rackets whose folder or git repo is gone (never deletes them).
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 import subprocess
@@ -58,6 +59,7 @@ class Draft:
     notes: list[str] = field(default_factory=list)  # e.g. "no git remote: pick a front"
     from_manifest: bool = False
     needs_git: bool = False  # a plain folder: git is set up only if Don asks (init_git)
+    detected_front: str | None = None  # the origin's host; a hint only, never the default
 
 
 def survey(path: Path) -> Draft:
@@ -66,6 +68,8 @@ def survey(path: Path) -> Draft:
     if not racket_path.is_dir():
         raise EnlistError([f"not a folder: {racket_path}"])
     toplevel = _git(racket_path, "rev-parse", "--show-toplevel")
+    if (problem := _read_only(racket_path, is_repo=toplevel is not None)) is not None:
+        raise EnlistError([problem])
     if toplevel is None:
         # A plain folder is fine: Capos need git for their isolated branches, so Borgata
         # sets it up at enlist — but only when Don ticks "initialise git" (D-030).
@@ -97,22 +101,29 @@ def survey(path: Path) -> Draft:
         fields = m.model_dump(mode="json", exclude_none=True)
         return Draft(racket_path, fields, from_manifest=True)
 
+    # Nothing is pushed until Don says the racket is ready (D-035): every new racket starts
+    # on the local front, and the detected host is only a hint for later.
     notes: list[str] = []
     remote = _git(racket_path, "remote", "get-url", "origin")
-    front = _front_from_remote(remote) if remote else "local"
-    if front is None:
-        notes.append("could not tell the git host from the origin remote: pick a front")
-    elif front == "local":
+    host = _front_from_remote(remote) if remote else None
+    if host is not None:
+        notes.append(
+            f"origin is on {host}: work stays on this machine (local front) until you pick "
+            f"{host} here or later in Settings — then Borgata pushes job branches and opens PRs"
+        )
+    elif remote:
+        notes.append("origin is on a git host Borgata doesn't know: work stays local")
+    else:
         notes.append("no remote: work is reviewed and merged here in the Books (local front)")
+    front = "local"
     fields: dict[str, Any] = {
         "id": _slug(racket_path.name),
         "name": racket_path.name,
         "trade": _guess_trade(racket_path),
         "git": {"base_branch": _base_branch(racket_path)},
     }
-    if front is not None:
-        fields["front"] = front
-    return Draft(racket_path, fields, notes)
+    fields["front"] = front
+    return Draft(racket_path, fields, notes, detected_front=host)
 
 
 def enlist(
@@ -144,14 +155,10 @@ def enlist(
 
     dossier = dossier_dir(dossiers_root, m.id)
     if draft.needs_git:
+        _check_free(conn, m.id, draft.racket_path)  # before touching the folder
         _init_repo(draft.racket_path, m.git.base_branch)
     with transaction(conn):
-        existing = rackets_repo.get(conn, m.id)
-        if existing is not None:
-            raise EnlistError([f"racket id {m.id!r} is taken ({existing.status})"])
-        for r in rackets_repo.list_all(conn):
-            if r.racket_path == draft.racket_path:
-                raise EnlistError([f"this folder is already racket {r.id!r}"])
+        _check_free(conn, m.id, draft.racket_path)
         rackets_repo.insert_from_manifest(conn, m, draft.racket_path, dossier)
         ledger.write(
             conn,
@@ -290,21 +297,50 @@ build/
 """
 
 
+def _check_free(conn: sqlite3.Connection, racket_id: str, racket_path: Path) -> None:
+    existing = rackets_repo.get(conn, racket_id)
+    if existing is not None:
+        raise EnlistError([f"racket id {racket_id!r} is taken ({existing.status})"])
+    for r in rackets_repo.list_all(conn):
+        if r.racket_path == racket_path:
+            raise EnlistError([f"this folder is already racket {r.id!r}"])
+
+
+def _read_only(path: Path, *, is_repo: bool) -> str | None:
+    """Capos need to create branches (and Borgata may need `git init`): the folder, or its
+    .git, must be writable. Read-only copies (zip extracts, shared drives) are common."""
+    target = path / ".git" if is_repo and (path / ".git").is_dir() else path
+    if os.access(target, os.W_OK):
+        return None
+    return (
+        f"{target} is read-only, so Borgata can't "
+        f"{'create branches in it' if is_repo else 'set up git there'}. "
+        f"Make it writable (Finder → Get Info → Sharing & Permissions, or "
+        f"`chmod -R u+w '{path}'`) and survey again."
+    )
+
+
 def _init_repo(path: Path, base: str) -> None:
     """`git init` a plain folder with a first commit of what's there (secrets and bulky
     folders ignored), so Capos can branch from it. Only at Don's request (D-030)."""
     if not (path / ".gitignore").exists():
-        (path / ".gitignore").write_text(_GITIGNORE)
+        try:
+            (path / ".gitignore").write_text(_GITIGNORE)
+        except OSError as exc:
+            raise EnlistError([f"can't write .gitignore: {exc}"]) from exc
     who = ["-c", "user.name=Don", "-c", "user.email=don@localhost"]
     has_identity = _git(path, "config", "user.email") is not None
 
     def run(*args: str) -> None:
-        out = subprocess.run(
-            ["git", "-C", str(path), *(() if has_identity else who), *args],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(path), *(() if has_identity else who), *args],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise EnlistError([f"git {args[0]} failed: {exc}"]) from exc
         if out.returncode != 0:
             raise EnlistError([f"git {args[0]} failed: {out.stderr.strip()[:300]}"])
 

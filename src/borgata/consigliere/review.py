@@ -124,6 +124,8 @@ def _after_failure(ctx: TickContext, job_id: str, out: dict[str, Any]) -> None:
     }
     if v != "exhausted" or job.status == "blocked":
         return
+    if any(s.job_id == job_id for s in sitdowns_repo.open_for_racket(ctx.conn, ctx.racket.id)):
+        return  # Don already has an open question about this job
     urgency = "high" if job.critical else "normal"
     with transaction(ctx.conn):
         jobs_repo.set_status(ctx.conn, job_id, "blocked")

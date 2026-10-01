@@ -23,6 +23,7 @@ MAX_ATTEMPTS = 4
 CONTRACT_CAP = 12_000
 KICKUP_CAP = 500
 QUESTION_CAP = 2_000
+MAX_OPEN_SITDOWNS = 3
 
 
 class GuardError(Exception):
@@ -123,3 +124,19 @@ def fact_key(key: str) -> str:
 
 def is_clean_safe(text: str) -> bool:
     return len(text) <= QUESTION_CAP * 3 and is_clean(text)
+
+
+def no_repeat_sitdown(ctx: TickContext, job_id: str | None) -> None:
+    """One open question per job (and one racket-wide), a few per racket: Don is asked once.
+    A repeat is refused with the open question, so the agent waits instead of re-asking."""
+    open_ = sitdowns_repo.open_for_racket(ctx.conn, ctx.racket.id)
+    same = [s for s in open_ if s.job_id == job_id]
+    if same:
+        raise GuardError(
+            f"Don hasn't answered sit-down {same[0].id} yet ({same[0].question[:160]!r}). "
+            "Don't ask again: carry on with other work or end_tick and wait for his answer"
+        )
+    if len(open_) >= MAX_OPEN_SITDOWNS:
+        raise GuardError(
+            f"{len(open_)} sit-downs are already waiting for Don; wait for his answers first"
+        )

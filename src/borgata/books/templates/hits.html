@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Hits{% endblock %}
+{% block crumbs %}<a href="/">Home</a> / Hits{% endblock %}
 {% block content %}
-<h1>Hits</h1>
-<p class="muted">Running and queued hits across every racket. Kill asks the Underboss to stop one.</p>
+<div class="page-head">
+  <h1>Hits</h1>
+  <p class="muted">Running and queued hits across every racket. Kill asks the Underboss to stop one.</p>
+</div>
 {% include "_hits.html" %}
 {% endblock %}

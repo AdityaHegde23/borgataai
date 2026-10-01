@@ -19,16 +19,19 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import subprocess
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import structlog
 
+from borgata import gitident
 from borgata.books import state
 from borgata.clock import now_iso
+from borgata.db import family, ledger, whispers
 from borgata.db import jobs as jobs_repo
-from borgata.db import ledger, whispers
 from borgata.db import rackets as rackets_repo
 from borgata.db.tx import transaction
 from borgata.models import Job, Racket
@@ -61,6 +64,9 @@ class Flags:
     allow_escalation: bool
     deadline: str | None
     associates: tuple[str, ...]
+    author_name: str | None = None  # commit identity for client repos (D-025)
+    author_email: str | None = None
+    front: str | None = None  # None: unchanged. "local" keeps work on this machine (D-035)
 
 
 def parse_flags(
@@ -72,8 +78,16 @@ def parse_flags(
     allow_escalation: bool,
     deadline: str,
     associates: str,
+    author_name: str = "",
+    author_email: str = "",
+    front: str = "",
+    fronts: tuple[str, ...] = (),
 ) -> Flags:
-    """Validate the flags form. Associates come as a comma-separated list."""
+    """Validate the flags form. Associates come as a comma-separated list; `fronts` are
+    the registered fronts a racket may switch to."""
+    front = front.strip()
+    if front and front not in fronts:
+        raise BooksError(f"front must be one of {', '.join(fronts) or 'the registered fronts'}")
     if priority not in PRIORITIES:
         raise BooksError(f"priority must be one of {', '.join(PRIORITIES)}")
     if crew not in CREWS or consigliere_crew not in CREWS:
@@ -88,7 +102,17 @@ def parse_flags(
     bad = [a for a in names if not _ASSOCIATE.match(a)]
     if bad:
         raise BooksError(f"bad associate names: {', '.join(bad)}")
+    author_name, author_email = author_name.strip(), author_email.strip()
+    if bool(author_name) != bool(author_email):
+        raise BooksError("set both the git author name and email, or neither")
+    if author_name and not gitident.valid_name(author_name):
+        raise BooksError("the git author name must be one line without < or >")
+    if author_email and not gitident.valid_email(author_email):
+        raise BooksError(f"{author_email!r} isn't an email address")
     return Flags(
+        front=front or None,
+        author_name=author_name or None,
+        author_email=author_email or None,
         blessed=blessed,
         priority=priority,
         crew=crew,
@@ -124,6 +148,27 @@ def set_flags(conn: sqlite3.Connection, racket_id: str, flags: Flags) -> list[st
                 racket_id,
             ),
         )
+        if "front" in changes:
+            if flags.front != "local" and not _has_origin(racket.racket_path):
+                raise BooksError(
+                    f"{racket.name} has no origin remote to push to: add one "
+                    "(git remote add origin …) before switching from local"
+                )
+            conn.execute("UPDATE rackets SET front = ? WHERE id = ?", (flags.front, racket_id))
+        if "author_name" in changes or "author_email" in changes:
+            settings = dict(racket.settings)
+            git = dict(settings.get("git") or {})
+            for key in ("author_name", "author_email"):
+                value = getattr(flags, key)
+                if value:
+                    git[key] = value
+                else:
+                    git.pop(key, None)
+            settings["git"] = git
+            conn.execute(
+                "UPDATE rackets SET settings = ? WHERE id = ?",
+                (json.dumps(settings, sort_keys=True), racket_id),
+            )
         ledger.write(conn, ACTOR, "flags_changed", racket_id=racket_id, detail=changes)
         if "blessed" in changes:
             action = "racket_blessed" if flags.blessed else "racket_unblessed"
@@ -145,9 +190,23 @@ def _flag_changes(racket: Racket, flags: Flags) -> dict[str, Any]:
         "allow_escalation": racket.allow_escalation,
         "deadline": racket.deadline,
         "associates": list(racket.associates),
+        "author_name": (racket.settings.get("git") or {}).get("author_name"),
+        "author_email": (racket.settings.get("git") or {}).get("author_email"),
     }
+    if flags.front is not None:
+        current["front"] = racket.front
     wanted = {**flags.__dict__, "associates": list(flags.associates)}
     return {k: [current[k], wanted[k]] for k in current if current[k] != wanted[k]}
+
+
+def _has_origin(repo: Path) -> bool:
+    out = subprocess.run(
+        ["git", "-C", str(repo), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return out.returncode == 0 and bool(out.stdout.strip())
 
 
 def _json_list(values: tuple[str, ...]) -> str:
@@ -258,6 +317,11 @@ def set_bank(conn: sqlite3.Connection, open_: bool) -> None:
     value = "open" if open_ else "closed"
     with transaction(conn):
         state.put(conn, state.BANK, value)
+        # Don's close carries no reopen time, so the engine never reopens it on its own.
+        if open_:
+            family.delete(conn, "bank_detail")
+        else:
+            family.put_json(conn, "bank_detail", {"by": "don", "reason": "closed by Don"})
         ledger.write(conn, ACTOR, "bank_changed", detail={"state": value})
         whispers.add(conn, "bank_changed", payload={"state": value})
 

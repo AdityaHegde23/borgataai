@@ -156,9 +156,9 @@ def _sitdowns(conn: sqlite3.Connection, now: datetime, cfg: P1Config) -> list[P1
 
 def _critical_jobs(conn: sqlite3.Connection) -> list[P1Alert]:
     rows = conn.execute(
-        "SELECT id, racket_id, status FROM jobs "
-        "WHERE critical = 1 AND status IN ('failed', 'blocked') AND crew_used = 'claude' "
-        "ORDER BY id"
+        "SELECT j.id, j.racket_id, j.status FROM jobs j JOIN rackets r ON r.id = j.racket_id "
+        "WHERE j.critical = 1 AND j.status IN ('failed', 'blocked') AND j.crew_used = 'claude' "
+        "AND r.status != 'paused' ORDER BY j.id"
     ).fetchall()
     return [
         P1Alert(
@@ -267,7 +267,9 @@ def _deadlines(conn: sqlite3.Connection, now: datetime, cfg: P1Config) -> list[P
 
 # --- helpers -----------------------------------------------------------------------------
 
-_P1_RACKET = "r.priority = 'P1' AND r.blessed = 1 AND r.status != 'archived'"
+# Paused rackets are silent (D-033): Don paused them and hears nothing more about them.
+# Security and infrastructure alerts (Omertà, forbidden actions, the database) still fire.
+_P1_RACKET = "r.priority = 'P1' AND r.blessed = 1 AND r.status NOT IN ('archived', 'paused')"
 _OPEN = "(" + ", ".join(f"'{s}'" for s in OPEN_STATUSES) + ")"
 
 

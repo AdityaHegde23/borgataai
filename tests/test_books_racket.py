@@ -38,7 +38,7 @@ def test_racket_page(books: Books) -> None:
 
 def test_set_flags(books: Books) -> None:
     res = books.post("/r/alpha/flags", FLAGS)
-    assert res.status_code == 303 and res.headers["location"] == "/r/alpha"
+    assert res.status_code == 303 and res.headers["location"].startswith("/r/alpha?ok=")
     row = books.racket()
     assert (row["priority"], row["crew"], row["consigliere_crew"]) == ("P1", "claude", "local")
     assert row["blessed"] == 1 and row["allow_escalation"] == 1
@@ -116,7 +116,7 @@ def test_add_job(books: Books) -> None:
     (w,) = books.whispers("job_added")
     assert (w["racket_id"], w["job_id"]) == ("alpha", job["id"])
     assert books.ledger("job_added")[0]["job_id"] == job["id"]
-    assert "Fix login" in books.get("/r/alpha/fragments/live").text
+    assert "Fix login" in books.get("/r/alpha/fragments/kanban").text
 
     assert books.post("/r/alpha/jobs", {"title": "  "}).status_code == 400
     assert books.post("/r/alpha/jobs", {"title": "x", "priority": "9"}).status_code == 400
@@ -212,3 +212,76 @@ def test_blessing_from_the_books_creates_the_onboarding_job(books: Books) -> Non
     rows = books.conn.execute("SELECT title FROM jobs WHERE racket_id = 'alpha'").fetchall()
     assert [r["title"] for r in rows if r["title"].startswith("Onboarding")] != []
     assert len([r for r in rows if r["title"].startswith("Onboarding")]) == 1
+
+
+def test_flags_set_git_author(books: Books) -> None:
+    form = {**FLAGS, "author_name": "Don Corleone", "author_email": "don@client.example"}
+    assert books.post("/r/alpha/flags", form).status_code == 303
+    git = json.loads(books.racket()["settings"])["git"]
+    assert (git["author_name"], git["author_email"]) == ("Don Corleone", "don@client.example")
+    assert 'value="don@client.example"' in books.get("/r/alpha").text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"author_name": "Don", "author_email": ""},
+        {"author_name": "", "author_email": "don@client.example"},
+        {"author_name": "Don", "author_email": "not-an-email"},
+    ],
+)
+def test_git_author_rejected(books: Books, bad: dict[str, str]) -> None:
+    assert books.post("/r/alpha/flags", {**FLAGS, **bad}).status_code == 400
+    assert "author_email" not in json.loads(books.racket()["settings"])["git"]
+
+
+def test_racket_page_shell(books: Books) -> None:
+    page = books.get("/r/alpha").text
+    for text in ('id="sidebar"', 'data-racket="alpha"', 'id="kanban"', 'id="new-task"'):
+        assert text in page
+    side = books.get("/fragments/sidebar?at=/r/alpha")
+    assert side.status_code == 200 and 'data-racket="alpha"' in side.text
+
+
+def test_actions_land_on_their_tab(books: Books) -> None:
+    res = books.post("/r/alpha/jobs", {"title": "Fix login", "priority": "3"})
+    assert res.headers["location"].endswith("#board") and "?ok=" in res.headers["location"]
+    assert books.post("/r/alpha/pause", {}).headers["location"].endswith("#board")
+
+
+def test_where_work_goes(books: Books) -> None:
+    """D-035: a racket can be kept local, and moved to its git host once it has an origin."""
+    assert books.post("/r/alpha/flags", {**FLAGS, "front": "local"}).status_code == 303
+    assert books.racket()["front"] == "local"
+    assert books.post("/r/alpha/flags", {**FLAGS, "front": "github"}).status_code == 303
+    assert books.racket()["front"] == "github"
+    assert books.post("/r/alpha/flags", {**FLAGS, "front": "gitea"}).status_code == 400
+
+    import subprocess
+
+    books.post("/r/alpha/flags", {**FLAGS, "front": "local"})
+    repo = books.racket()["racket_path"]
+    subprocess.run(["git", "-C", repo, "remote", "remove", "origin"], check=True)
+    res = books.post("/r/alpha/flags", {**FLAGS, "front": "github"})
+    assert res.status_code == 400 and "no origin remote" in res.text
+    assert books.racket()["front"] == "local"
+
+
+def test_paused_racket_is_quiet_on_the_books(books: Books) -> None:
+    """D-033: Don paused it — no sit-down counts or flags anywhere but its own page."""
+    add_sitdown(books.conn, "s-1", "alpha", question="Postgres or SQLite?")
+    assert "1 sit-down" in books.get("/").text
+    books.post("/r/alpha/pause", {})
+    home = books.get("/").text
+    assert "1 sit-down" not in home and "0 sit-downs" in home
+    assert "Postgres or SQLite?" in books.get("/r/alpha").text  # still answerable there
+
+
+def test_dons_bank_close_sticks(books: Books) -> None:
+    books.post("/family/bank", {"state": "closed"})
+    detail = json.loads(
+        books.conn.execute("SELECT value FROM family WHERE key = 'bank_detail'").fetchone()[0]
+    )
+    assert detail["by"] == "don"
+    books.post("/family/bank", {"state": "open"})
+    assert books.conn.execute("SELECT 1 FROM family WHERE key = 'bank_detail'").fetchone() is None

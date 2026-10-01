@@ -14,7 +14,7 @@ from borgata.db import rackets as rackets_repo
 from borgata.db import whispers
 from borgata.plugins.protocols import PrState
 from borgata.underboss.engine.loop import Engine
-from tests.conftest import Family, MakeRepo
+from tests.conftest import Family, MakeRepo, pushing
 from tests.fakes import FakeFront, fake_registry
 
 
@@ -79,7 +79,10 @@ def test_one_tick_per_racket_and_agent_lanes(family: Family, make_repo: MakeRepo
     from borgata.recruiter import enlist, survey
 
     other = enlist(
-        family.db, survey(make_repo("other")), fake_registry(), family.settings.dossiers_root
+        family.db,
+        pushing(survey(make_repo("other"))),
+        fake_registry(),
+        family.settings.dossiers_root,
     )
     rackets_repo.set_blessed(family.db, other.id, True)
     spawns = Spawns()

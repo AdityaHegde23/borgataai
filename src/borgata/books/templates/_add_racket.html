@@ -1,11 +1,13 @@
+{% from "_icons.html" import icon %}
 <section class="panel add-racket" id="add-racket">
+  <h2>{{ icon("plus") }} Add racket</h2>
   <form method="post" action="/rackets/survey" class="pathbox">
-    <label for="path"><strong>Add racket</strong></label>
     <input id="path" name="path" type="text" required placeholder="/path/to/project folder"
-           value="{{ add_path or '' }}" autocomplete="off">
-    <button type="button" onclick="borgataBrowse()">Browse…</button>
-    <button>Survey</button>
+           value="{{ add_path or '' }}" autocomplete="off" aria-label="Project folder">
+    <button type="button" onclick="borgataBrowse()">{{ icon("folder") }} Browse…</button>
+    <button class="primary">Survey</button>
   </form>
+  <p class="muted small">Any folder works: a client repo, a side project, a plain folder (Borgata can set up git for it).</p>
   {% if add_problems %}
     <ul class="problems">
       {% for p in add_problems %}<li>{{ p }}</li>{% endfor %}
@@ -14,9 +16,8 @@
   {% if draft %}
     <form method="post" action="/rackets/enlist" class="draft">
       <input type="hidden" name="racket_path" value="{{ draft.racket_path }}">
-      <p class="muted small">
+      <p class="muted small mono">
         {{ draft.racket_path }}{% if draft.from_manifest %} · from its .borgata/racket.yaml{% endif %}
-        · enlisted unblessed
       </p>
       {% for note in draft.notes %}<p class="note">{{ note }}</p>{% endfor %}
       <div class="grid">
@@ -27,7 +28,7 @@
             {% for t in trades %}<option{% if t == draft.trade %} selected{% endif %}>{{ t }}</option>{% endfor %}
           </select>
         </label>
-        <label>Front
+        <label>Front <span class="hint">where PRs go</span>
           <select name="front" required>
             {% if not draft.front %}<option value="" selected disabled>pick one</option>{% endif %}
             {% for f in fronts %}<option{% if f == draft.front %} selected{% endif %}>{{ f }}</option>{% endfor %}
@@ -37,44 +38,23 @@
       </div>
       {% if draft.needs_git %}
       <label class="check"><input type="checkbox" name="init_git" checked>
-        Initialise git here (needed so agents can work on isolated branches)</label>
+        Initialise git here <span class="hint">needed so agents can work on isolated branches</span></label>
       {% endif %}
       <label class="check"><input type="checkbox" name="start_now" checked>
-        Start now: bless it and build its knowledge base</label>
-      <button class="primary">Enlist</button>
+        Start now <span class="hint">bless it and build its knowledge base from the code and your documents</span></label>
+      <div class="row"><span class="spacer"></span><button class="primary">Enlist racket</button></div>
     </form>
   {% endif %}
 </section>
-
-<dialog id="browser">
-  <p class="mono small" id="browser-path"></p>
-  <ul id="browser-list"></ul>
-  <button type="button" onclick="borgataPick()">Use this folder</button>
-  <button type="button" onclick="document.getElementById('browser').close()">Cancel</button>
+<dialog id="browser" aria-label="Choose a folder">
+  <div class="dhead">{{ icon("folder") }}<strong>Choose a folder</strong><span class="spacer"></span>
+    <button class="ghost sm" type="button" onclick="borgataClose('browser')">Close</button></div>
+  <div class="dbody">
+    <p class="mono small muted" id="browser-path"></p>
+    <ul class="folder-list" id="browser-list"></ul>
+  </div>
+  <div class="dfoot">
+    <button type="button" onclick="borgataClose('browser')">Cancel</button>
+    <button type="button" class="primary" onclick="borgataPick()">Use this folder</button>
+  </div>
 </dialog>
-<script>
-let borgataCurrent = "";
-async function borgataBrowse(path) {
-  const res = await fetch("/browse.json?path=" + encodeURIComponent(path || ""));
-  const data = await res.json();
-  borgataCurrent = data.path;
-  document.getElementById("browser-path").textContent = data.path;
-  const list = document.getElementById("browser-list");
-  list.replaceChildren();
-  const add = (label, target) => {
-    const li = document.createElement("li");
-    const a = document.createElement("a");
-    a.href = "#"; a.textContent = label;
-    a.onclick = (e) => { e.preventDefault(); borgataBrowse(target); };
-    li.append(a); list.append(li);
-  };
-  if (data.parent) add("..", data.parent);
-  for (const d of data.dirs) add(d.name + (d.is_git ? "  (git)" : ""), d.path);
-  const dlg = document.getElementById("browser");
-  if (!dlg.open) dlg.showModal();
-}
-function borgataPick() {
-  document.getElementById("path").value = borgataCurrent;
-  document.getElementById("browser").close();
-}
-</script>

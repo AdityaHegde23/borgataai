@@ -1,23 +1,42 @@
+{% from "_icons.html" import icon %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}The Books{% endblock %} · Borgata</title>
+  <script>
+    (() => { let t = null; try { t = localStorage.getItem("borgata-theme"); } catch (_) {}
+      if (!t) t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = t; })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="/static/books.css">
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
   <script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js" defer></script>
+  <script src="/static/books.js" defer></script>
 </head>
 <body hx-ext="sse" sse-connect="/events">
-  <header class="topbar">
-    <a class="brand" href="/">Borgata <span>· the Books</span></a>
-    <nav>
-      <a href="/"{% if request.url.path == "/" %} class="on"{% endif %}>Board</a>
-      <a href="/hits"{% if request.url.path == "/hits" %} class="on"{% endif %}>Hits</a>
-    </nav>
-  </header>
-  <main>
-    {% block content %}{% endblock %}
-  </main>
+<div class="app">
+  {% include "_sidebar.html" %}
+  <div class="main">
+    <header class="topbar">
+      <button class="ghost menu-toggle" onclick="borgataMenu()" aria-label="Menu">{{ icon("menu") }}</button>
+      <div class="crumbs">{% block crumbs %}{% endblock %}</div>
+      <span class="spacer"></span>
+      <button class="search" onclick="borgataPalette()">{{ icon("search") }}<span class="label">Jump to…</span><span class="spacer"></span><kbd>⌘K</kbd></button>
+      {% include "_family.html" %}
+      <button class="ghost" onclick="borgataTheme()" aria-label="Toggle theme">{{ icon("moon") }}</button>
+    </header>
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+<dialog id="palette" aria-label="Command palette">
+  <input type="search" placeholder="Jump to a racket, Hits, Add racket, or a new task…" autocomplete="off">
+  <ul id="palette-list"></ul>
+</dialog>
 </body>
 </html>
