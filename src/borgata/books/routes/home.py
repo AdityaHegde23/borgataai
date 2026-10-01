@@ -165,6 +165,8 @@ def browse(request: Request, path: str = "") -> Response:
 def ask(request: Request, question: Annotated[str, Form()]) -> Response:
     with db(request) as conn:
         actions.ask_underboss(conn, question)
+        if request.headers.get("HX-Request"):
+            return render(request, "_questions.html", {"questions": queries.questions(conn)})
     return back("/")
 
 

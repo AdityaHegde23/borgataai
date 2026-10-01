@@ -18,7 +18,7 @@ def template(conn: sqlite3.Connection, now: datetime | None = None) -> str:
     lines = [f"Morning Word — {now.date().isoformat()}", ""]
     waiting = conn.execute(
         "SELECT r.name, COUNT(*) AS n FROM jobs j JOIN rackets r ON r.id = j.racket_id "
-        "WHERE j.status = 'in_review' GROUP BY r.id ORDER BY r.priority"
+        "WHERE j.status = 'in_review' AND r.status != 'paused' GROUP BY r.id ORDER BY r.priority"
     ).fetchall()
     if waiting:
         total = sum(w["n"] for w in waiting)
@@ -26,8 +26,12 @@ def template(conn: sqlite3.Connection, now: datetime | None = None) -> str:
             f"Waiting for your review: {total} ({', '.join(f'{w[0]} {w[1]}' for w in waiting)})"
         )
         lines.append("")
+    paused: list[str] = []
     for r in rackets_repo.list_all(conn):
         if r.status == "archived" or not r.blessed:
+            continue
+        if r.status == "paused":  # D-033: named once, nothing more
+            paused.append(r.name)
             continue
         done = _count(
             conn, "SELECT COUNT(*) FROM jobs WHERE racket_id=? AND done_at >= ?", r.id, since
@@ -55,7 +59,9 @@ def template(conn: sqlite3.Connection, now: datetime | None = None) -> str:
             line += f", {risks} risk{'s' if risks > 1 else ''}"
         lines.append(line)
     if len(lines) == 2:
-        lines.append("- No blessed rackets yet.")
+        lines.append("- No active rackets." if paused else "- No blessed rackets yet.")
+    if paused:
+        lines += ["", f"Paused: {', '.join(paused)}."]
     s = bank.state(conn)
     util = "" if s.seven_day is None else f", weekly use {s.seven_day:.0%}"
     lines += ["", f"Bank: {'open' if s.open else 'closed'}{util}."]

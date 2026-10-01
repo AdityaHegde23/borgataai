@@ -40,8 +40,10 @@ def test_survey_drafts_fields_from_the_repo(
     assert draft.fields["name"] == "Web Dash"
     assert draft.fields["trade"] == "generic"
     assert draft.fields["git"] == {"base_branch": "main"}
-    assert draft.fields.get("front") == front
-    assert bool(draft.notes) == (front in (None, "local"))
+    # D-035: every racket starts local; the origin's host is only detected
+    assert draft.fields["front"] == "local"
+    assert draft.detected_front == (None if front == "local" else front)
+    assert draft.notes
     assert not draft.from_manifest
 
 
@@ -153,3 +155,17 @@ def test_check_archives_vanished_rackets_once(
     racket = rackets_repo.get(db, "gone")
     assert racket is not None and racket.status == "archived"
     assert len(_ledger(db, "racket_archived")) == 1
+
+
+def test_read_only_folder_is_refused_with_a_fix(tmp_path: Path) -> None:
+    folder = tmp_path / "unzipped"
+    folder.mkdir()
+    folder.chmod(0o555)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("running with permissions that ignore the mode bits")
+        with pytest.raises(EnlistError) as exc:
+            survey(folder)
+        assert "read-only" in exc.value.problems[0] and "chmod" in exc.value.problems[0]
+    finally:
+        folder.chmod(0o755)

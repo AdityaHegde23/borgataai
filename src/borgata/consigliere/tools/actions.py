@@ -300,6 +300,7 @@ def call_sitdown(ctx: TickContext, a: CallSitdown) -> str:
         sitdown_id = p["sitdown"]
     else:
         job = guards.own_job(ctx, a.job_id) if a.job_id else None
+        guards.no_repeat_sitdown(ctx, job.id if job else None)
         guards.clean_text(
             ctx,
             a.question + "\n" + a.context + "\n" + "\n".join(a.options),

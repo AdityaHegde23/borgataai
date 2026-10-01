@@ -174,6 +174,91 @@
     toast();
     if (new URLSearchParams(location.search).get("new") === "1") borgataOpen("new-task");
   }
-  document.addEventListener("DOMContentLoaded", boot);
-  document.addEventListener("htmx:afterSwap", () => { wireDropzones(); colourDiffs(); });
+  // --- home: greeting, count-up, typewriter, composer ---------------------------------
+  const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  };
+
+  function greet() {
+    const h = new Date().getHours();
+    const word = h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+    document.querySelectorAll("[data-greet]").forEach((el) => { el.textContent = word; });
+  }
+
+  function countUp() {
+    if (!motion) return;
+    document.querySelectorAll("[data-count]:not([data-counted])").forEach((el) => {
+      el.dataset.counted = "1";
+      const end = parseInt(el.dataset.count, 10) || 0;
+      if (end === 0) return;
+      const t0 = performance.now();
+      const step = (t) => {
+        const p = Math.min(1, (t - t0) / 700);
+        el.textContent = String(Math.round(end * (1 - Math.pow(1 - p, 3))));
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  // Reveal agent text word by word the first time this browser sees it.
+  function typewrite() {
+    document.querySelectorAll("[data-typewriter]:not([data-typed])").forEach((el) => {
+      el.dataset.typed = "1";
+      const key = "borgata-seen:" + el.dataset.typewriter;
+      if (!motion || store.get(key)) return;
+      store.set(key, "1");
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      const texts = nodes.map((n) => n.textContent);
+      nodes.forEach((n) => { n.textContent = ""; });
+      el.classList.add("tw-caret");
+      let i = 0, pos = 0;
+      const tick = () => {
+        if (i >= nodes.length) { el.classList.remove("tw-caret"); return; }
+        const words = texts[i].split(/(\s+)/);
+        pos = Math.min(words.length, pos + 3);
+        nodes[i].textContent = words.slice(0, pos).join("");
+        if (pos >= words.length) { i += 1; pos = 0; }
+        setTimeout(tick, 28);
+      };
+      tick();
+    });
+  }
+
+  function wireComposer() {
+    document.querySelectorAll("[data-composer]:not([data-wired])").forEach((form) => {
+      form.dataset.wired = "1";
+      const ta = form.querySelector("textarea");
+      const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px"; };
+      ta.addEventListener("input", grow);
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ta.value.trim()) form.requestSubmit(); }
+      });
+      form.querySelectorAll("[data-suggest]").forEach((b) => {
+        b.addEventListener("click", () => { ta.value = b.dataset.suggest; grow(); form.requestSubmit(); });
+      });
+      form.addEventListener("htmx:afterRequest", (e) => { if (e.detail.successful) { ta.value = ""; grow(); } });
+    });
+  }
+
+  function scrollThreads() {
+    document.querySelectorAll(".thread").forEach((t) => { t.scrollTop = t.scrollHeight; });
+  }
+
+  // Close top-bar popovers on an outside click or Escape.
+  document.addEventListener("click", (e) => {
+    document.querySelectorAll("details.pop[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelectorAll("details.pop[open]").forEach((d) => { d.open = false; });
+  });
+
+  function home() { greet(); countUp(); typewrite(); wireComposer(); scrollThreads(); }
+
+  document.addEventListener("DOMContentLoaded", () => { boot(); home(); });
+  document.addEventListener("htmx:afterSwap", () => { wireDropzones(); colourDiffs(); home(); });
 })();

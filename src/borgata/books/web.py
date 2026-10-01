@@ -12,6 +12,8 @@ from urllib.parse import quote, urlsplit
 from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markdown_it import MarkdownIt
+from markupsafe import Markup
 
 from borgata.config import Settings
 from borgata.db.connection import connect
@@ -92,6 +94,13 @@ def web_url(value: str | None) -> str:
     return value if value and urlsplit(value).scheme in ("http", "https") else "#"
 
 
+def fmt_md(value: str | None) -> Markup:
+    """Agent-written text as markdown; raw HTML stays escaped (html=False)."""
+    return Markup(_md.render(value or ""))
+
+
+_md = MarkdownIt("commonmark", {"html": False, "breaks": True})
+
 templates.env.filters.update(
-    ts=fmt_ts, duration=fmt_duration, usd=fmt_usd, bytes=fmt_bytes, web_url=web_url
+    ts=fmt_ts, duration=fmt_duration, usd=fmt_usd, bytes=fmt_bytes, web_url=web_url, md=fmt_md
 )

@@ -18,7 +18,7 @@ from borgata.db.migrate import migrate
 from borgata.models import Racket
 from borgata.plugins.registry import get_registry
 from borgata.recruiter import enlist, survey
-from tests.conftest import MIGRATIONS, MakeRepo
+from tests.conftest import MIGRATIONS, MakeRepo, pushing
 
 BASE = "http://127.0.0.1:8765"
 ORIGIN = {"origin": BASE}
@@ -69,7 +69,7 @@ def make_books(settings: Settings, make_repo: MakeRepo, *rackets: str) -> Books:
 def enlist_racket(
     conn: sqlite3.Connection, settings: Settings, make_repo: MakeRepo, name: str
 ) -> Racket:
-    return enlist(conn, survey(make_repo(name)), get_registry(), settings.dossiers_root)
+    return enlist(conn, pushing(survey(make_repo(name))), get_registry(), settings.dossiers_root)
 
 
 def add_job(

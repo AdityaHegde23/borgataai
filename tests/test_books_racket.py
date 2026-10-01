@@ -247,3 +247,41 @@ def test_actions_land_on_their_tab(books: Books) -> None:
     res = books.post("/r/alpha/jobs", {"title": "Fix login", "priority": "3"})
     assert res.headers["location"].endswith("#board") and "?ok=" in res.headers["location"]
     assert books.post("/r/alpha/pause", {}).headers["location"].endswith("#board")
+
+
+def test_where_work_goes(books: Books) -> None:
+    """D-035: a racket can be kept local, and moved to its git host once it has an origin."""
+    assert books.post("/r/alpha/flags", {**FLAGS, "front": "local"}).status_code == 303
+    assert books.racket()["front"] == "local"
+    assert books.post("/r/alpha/flags", {**FLAGS, "front": "github"}).status_code == 303
+    assert books.racket()["front"] == "github"
+    assert books.post("/r/alpha/flags", {**FLAGS, "front": "gitea"}).status_code == 400
+
+    import subprocess
+
+    books.post("/r/alpha/flags", {**FLAGS, "front": "local"})
+    repo = books.racket()["racket_path"]
+    subprocess.run(["git", "-C", repo, "remote", "remove", "origin"], check=True)
+    res = books.post("/r/alpha/flags", {**FLAGS, "front": "github"})
+    assert res.status_code == 400 and "no origin remote" in res.text
+    assert books.racket()["front"] == "local"
+
+
+def test_paused_racket_is_quiet_on_the_books(books: Books) -> None:
+    """D-033: Don paused it — no sit-down counts or flags anywhere but its own page."""
+    add_sitdown(books.conn, "s-1", "alpha", question="Postgres or SQLite?")
+    assert "1 sit-down" in books.get("/").text
+    books.post("/r/alpha/pause", {})
+    home = books.get("/").text
+    assert "1 sit-down" not in home and "0 sit-downs" in home
+    assert "Postgres or SQLite?" in books.get("/r/alpha").text  # still answerable there
+
+
+def test_dons_bank_close_sticks(books: Books) -> None:
+    books.post("/family/bank", {"state": "closed"})
+    detail = json.loads(
+        books.conn.execute("SELECT value FROM family WHERE key = 'bank_detail'").fetchone()[0]
+    )
+    assert detail["by"] == "don"
+    books.post("/family/bank", {"state": "open"})
+    assert books.conn.execute("SELECT 1 FROM family WHERE key = 'bank_detail'").fetchone() is None

@@ -150,6 +150,12 @@
         </select></div>
       </div>
       <div class="setting">
+        <div class="what"><strong>Where work goes</strong><p><em>local</em>: nothing leaves this machine — job branches stay here and you review and merge them in the Books. Good for R&amp;D and projects that aren't ready. Pick a git host when it's worth pushing: Borgata then pushes job branches to <span class="mono">origin</span> and opens PRs (never merges).</p></div>
+        <div class="how"><select name="front" aria-label="Where work goes">
+          {% for f in fronts %}<option value="{{ f }}"{% if f == racket.front %} selected{% endif %}>{{ "local — keep it on this machine" if f == "local" else f ~ " — push & open PRs" }}</option>{% endfor %}
+        </select></div>
+      </div>
+      <div class="setting">
         <div class="what"><strong>Capo crew</strong><p>Who writes the code by default. <em>claude</em> makes Claude the floor for every job.</p></div>
         <div class="how"><select name="crew" aria-label="Capo crew">
           {% for c in ["local", "claude"] %}<option{% if c == racket.crew %} selected{% endif %}>{{ c }}</option>{% endfor %}

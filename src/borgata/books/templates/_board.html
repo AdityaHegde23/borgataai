@@ -26,7 +26,7 @@
   <div class="grid-3">
   {% for row in rows %}
     {% set r = row.racket %}
-    <article class="rcard{% if r.status == 'archived' %} archived{% endif %}">
+    <article class="rcard{% if r.status == 'archived' %} archived{% elif r.status == 'paused' %} paused{% endif %}">
       <header>
         <a class="racket-name" href="/r/{{ r.id }}">{{ r.name }}</a>
         <span class="pri pri-{{ r.priority }}">{{ r.priority }}</span>

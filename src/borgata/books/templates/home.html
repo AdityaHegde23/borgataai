@@ -3,8 +3,10 @@
 {% block title %}Home{% endblock %}
 {% block crumbs %}Home{% endblock %}
 {% block content %}
+<div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
 {% if not rows %}
-<section class="hero">
+<section class="hero rise">
+  <div class="orb lg" aria-hidden="true"></div>
   <h1>Welcome to the family.</h1>
   <p>Add a project folder — a client repo, a side project, anything. Borgata sets up its knowledge
     base, and its Consigliere plans the work while Capos code it. You approve what ships.</p>
@@ -15,33 +17,49 @@
 </section>
 <div style="height: 16px"></div>
 {% else %}
-<div class="page-head">
-  <div><h1>Good to see you, Don.</h1>
-    <p class="sub">{{ rows | length }} racket{{ "s" if rows | length != 1 }} ·
-      {{ shell.review_total }} waiting for your review · {{ shell.sitdown_total }} sit-down{{ "s" if shell.sitdown_total != 1 }}</p></div>
+{% set running = rows | sum(attribute="running_hits") %}
+{% set done = rows | map(attribute="done_today") | map("length") | sum %}
+{% set blocked = rows | sum(attribute="blocked") %}
+<div class="page-head rise">
+  <div>
+    <h1><span data-greet>Good to see you</span>, Don.</h1>
+    <p class="sub">
+      {% if family.lying_low %}<span class="live-dot off"></span> The family is lying low.
+      {% elif running %}<span class="live-dot"></span> The family is working — {{ running }} hit{{ "s" if running != 1 }} running.
+      {% else %}<span class="live-dot idle"></span> The family is quiet.{% endif %}
+      {{ rows | length }} racket{{ "s" if rows | length != 1 }} ·
+      {{ shell.review_total }} waiting for your review · {{ shell.sitdown_total }} sit-down{{ "s" if shell.sitdown_total != 1 }}
+    </p>
+  </div>
 </div>
-<div class="stats">
-  <div class="stat"><div class="n">{{ rows | sum(attribute="running_hits") }}</div><div class="l">hits running</div></div>
-  <div class="stat"><div class="n">{{ rows | map(attribute="done_today") | map("length") | sum }}</div><div class="l">done today</div></div>
-  <div class="stat"><div class="n">{{ shell.review_total }}</div><div class="l">waiting for your review</div></div>
-  <div class="stat"><div class="n">{{ rows | sum(attribute="blocked") }}</div><div class="l">blocked</div></div>
+<div class="stats rise">
+  <a class="stat t-accent{% if running %} pulse{% endif %}" href="/hits">
+    <span class="chip">{{ icon("zap") }}</span><div class="n" data-count="{{ running }}">{{ running }}</div><div class="l">hits running</div></a>
+  <div class="stat t-ok">
+    <span class="chip">{{ icon("check") }}</span><div class="n" data-count="{{ done }}">{{ done }}</div><div class="l">done today</div></div>
+  <div class="stat t-info{% if shell.review_total %} hot{% endif %}">
+    <span class="chip">{{ icon("inbox") }}</span><div class="n" data-count="{{ shell.review_total }}">{{ shell.review_total }}</div><div class="l">waiting for your review</div></div>
+  <div class="stat t-bad{% if blocked %} hot{% endif %}">
+    <span class="chip">{{ icon("alert") }}</span><div class="n" data-count="{{ blocked }}">{{ blocked }}</div><div class="l">blocked</div></div>
 </div>
 {% endif %}
 
-<div class="grid-2">
+<div class="grid-2 rise">
   <div class="stack">
-    <section class="panel word">
-      <h2>{{ icon("sparkles") }} Morning Word</h2>
+    <section class="panel word glass">
+      <div class="agent-head">
+        <div class="orb" aria-hidden="true"></div>
+        <div><strong>The Underboss</strong><div class="muted small">Morning Word{% if family.morning_word %} · {{ family.morning_word.at | ts }} UTC{% endif %}</div></div>
+      </div>
       {% if family.morning_word %}
-        <div class="prose">{{ family.morning_word.text }}</div>
-        <p class="muted small">{{ family.morning_word.at | ts }} UTC</p>
+        <div class="bubble prose" data-typewriter="word-{{ family.morning_word.at }}">{{ family.morning_word.text | md }}</div>
       {% else %}
         <p class="muted">No Morning Word yet. The Underboss writes one each morning.</p>
       {% endif %}
     </section>
     {% if family_sitdowns %}
-    <section class="panel">
-      <h2>Questions from the Underboss <span class="count">{{ family_sitdowns | length }}</span></h2>
+    <section class="panel glass">
+      <h2>{{ icon("message") }} Questions from the Underboss <span class="count">{{ family_sitdowns | length }}</span></h2>
       {% for sd in family_sitdowns %}
       <form class="sitdown u-{{ sd.urgency }}" method="post" action="/family/sitdowns/{{ sd.id }}">
         <p class="question">{{ sd.question }}</p>
@@ -52,14 +70,25 @@
     </section>
     {% endif %}
   </div>
-  <section class="panel ask">
-    <h2>{{ icon("message") }} Ask the Underboss</h2>
-    <form method="post" action="/ask" class="stack" style="gap: 8px">
-      <textarea name="question" required maxlength="2000"
-        placeholder="What's going on? Why is the tea shop stuck? What got done today?"></textarea>
-      <div class="row"><span class="muted small">Answers come from kick-ups and the board.</span><span class="spacer"></span><button class="primary">Ask</button></div>
-    </form>
+  <section class="panel ask glass">
+    <div class="agent-head">
+      <div class="orb" aria-hidden="true"></div>
+      <div><strong>Ask the Underboss</strong><div class="muted small">Answers come from kick-ups and the board.</div></div>
+    </div>
     {% include "_questions.html" %}
+    <form method="post" action="/ask" class="composer" data-composer
+          hx-post="/ask" hx-target="#questions" hx-swap="outerHTML">
+      <div class="chips">
+        {% for s in ["What got done today?", "What's blocked, and why?", "What needs me right now?"] %}
+          <button type="button" class="chip-btn" data-suggest="{{ s }}">{{ s }}</button>
+        {% endfor %}
+      </div>
+      <div class="field">
+        <textarea name="question" required maxlength="2000" rows="1"
+          placeholder="Ask anything about the family…"></textarea>
+        <button class="primary send" aria-label="Ask">{{ icon("send") }}</button>
+      </div>
+    </form>
   </section>
 </div>
 

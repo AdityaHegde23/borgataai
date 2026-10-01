@@ -25,14 +25,20 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, indent=1, default=str)
 
 
+QUIET = "Don paused this racket: don't mention it, ask about it or act on it until he resumes it"
+
+
 class NoArgs(BaseModel):
     pass
 
 
 def roll_call(ctx: UnderbossContext, a: NoArgs) -> str:
     """Rackets with status, flags and counts — no job descriptions, no racket context."""
-    out = []
+    out: list[dict[str, Any]] = []
     for r in rackets_repo.list_all(ctx.conn):
+        if r.status == "paused":  # D-033: no counts, nothing to talk about
+            out.append({"racket": r.id, "name": r.name, "status": "paused", "note": QUIET})
+            continue
         counts = {
             row[0]: row[1]
             for row in ctx.conn.execute(
@@ -71,7 +77,10 @@ class ReadKickups(BaseModel):
 
 def read_kickups(ctx: UnderbossContext, a: ReadKickups) -> str:
     since = (datetime.now(UTC) - timedelta(hours=a.since_hours)).isoformat().replace("+00:00", "Z")
-    sql = "SELECT racket_id, kind, urgency, summary, created_at FROM kickups WHERE created_at >= ?"
+    sql = (
+        "SELECT racket_id, kind, urgency, summary, created_at FROM kickups WHERE created_at >= ? "
+        "AND racket_id NOT IN (SELECT id FROM rackets WHERE status = 'paused')"
+    )
     args: list[Any] = [since]
     if a.racket_id:
         sql += " AND racket_id = ?"
@@ -189,7 +198,7 @@ def pause_racket(ctx: UnderbossContext, a: PauseArgs) -> str:
 
 
 def resume_racket(ctx: UnderbossContext, a: PauseArgs) -> str:
-    r = guards.racket(ctx, a.racket_id)
+    r = guards.racket(ctx, a.racket_id, paused_ok=True)
     guards.not_dons_pause(ctx, r.id)
     if r.status != "paused" or not control.set_paused(ctx.conn, r.id, False, actor=ctx.actor):
         raise guards.Refusal(f"{r.id} is {r.status}, not paused")
@@ -215,18 +224,20 @@ def boost_racket(ctx: UnderbossContext, a: BoostArgs) -> str:
 
 class FamilySitdown(BaseModel):
     question: str = Field(max_length=guards.QUESTION_CAP)
+    racket_id: str | None = None  # the racket it is about, if any
     options: list[str] = Field(default_factory=list, max_length=6)
     urgency: Literal["low", "normal", "high"] = "normal"
 
 
 def raise_family_sitdown(ctx: UnderbossContext, a: FamilySitdown) -> str:
+    racket_id = guards.racket(ctx, a.racket_id).id if a.racket_id else None
     guards.clean(ctx, a.question + "\n" + "\n".join(a.options), "sit-down", guards.QUESTION_CAP * 2)
     sitdown_id = "fs-" + uuid.uuid4().hex[:10]
     with transaction(ctx.conn):
         ctx.conn.execute(
-            "INSERT INTO family_sitdowns (id, question, options, urgency, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (sitdown_id, a.question, json.dumps(a.options), a.urgency, now_iso()),
+            "INSERT INTO family_sitdowns (id, question, options, urgency, created_at, racket_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (sitdown_id, a.question, json.dumps(a.options), a.urgency, now_iso(), racket_id),
         )
         ledger.write(ctx.conn, ctx.actor, "family_sitdown_raised", detail={"id": sitdown_id})
     return f"asked Don ({sitdown_id}); his answer arrives in a later tick"

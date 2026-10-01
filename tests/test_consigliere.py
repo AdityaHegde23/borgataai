@@ -18,7 +18,7 @@ from borgata.db.tx import transaction
 from borgata.dossier import racket_namespace
 from borgata.dossier.tools import DossierTools
 from borgata.recruiter import enlist, survey
-from tests.conftest import Family, MakeRepo
+from tests.conftest import Family, MakeRepo, pushing
 from tests.fakes import FakeFront, Script, call, fake_registry
 from tests.vetting_fixtures import FAKE_KEY
 
@@ -144,6 +144,28 @@ def test_sitdown_pauses_and_resumes_with_dons_answer(family: Family) -> None:
 # ------------------------------------------------------------------ guards
 
 
+def test_dont_ask_don_twice(family: Family) -> None:
+    """D-034: an open sit-down on the job (or racket-wide) refuses a new one."""
+    job = family.job()
+    sitdowns_repo.create(
+        family.db,
+        racket_id="demo",
+        job_id=job.id,
+        thread_id="demo",
+        question="Which table?",
+        options=[],
+        context=None,
+        urgency="normal",
+    )
+    model = Script(
+        call("call_sitdown", question="Which table, again?", job_id=job.id),
+        call("end_tick", summary="waiting for Don"),
+    )
+    tick(family, model)
+    assert "hasn't answered" in tool_results(model)[0]
+    assert len(sitdowns_repo.open_for_racket(family.db, "demo")) == 1
+
+
 def test_no_pr_when_vetting_fails(family: Family) -> None:
     family.mode("badcommit")  # breaks commit hygiene
     job = family.job()
@@ -185,7 +207,7 @@ def test_crew_floor_cant_be_undercut(family: Family) -> None:
 
 def test_cant_reach_another_racket(family: Family, make_repo: MakeRepo) -> None:
     other = make_repo("other")
-    racket = enlist(family.db, survey(other), REG, family.settings.dossiers_root)
+    racket = enlist(family.db, pushing(survey(other)), REG, family.settings.dossiers_root)
     rackets_repo.set_blessed(family.db, racket.id, True)
     foreign = jobs_repo.create(family.db, racket.id, "not yours")
     DossierTools(

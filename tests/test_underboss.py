@@ -271,9 +271,10 @@ def test_underboss_guards(family: Family) -> None:
     control.set_paused(family.db, "demo", True, actor="don")
     model = Script(
         call("resume_racket", racket_id="demo", reason="looks fine"),
-        call("send_order", racket_id="demo", text=f"use aws_access_key_id = {FAKE_KEY}"),
+        call("raise_family_sitdown", question=f"use aws_access_key_id = {FAKE_KEY}?"),
         call("send_order", racket_id="ghost", text="hello"),
         call("boost_racket", racket_id="demo", hours=100),
+        call("send_order", racket_id="demo", text="hurry up"),
         call("end_tick", summary="s"),
     )
     _boss(family, model)
@@ -282,6 +283,8 @@ def test_underboss_guards(family: Family) -> None:
     assert results[1].startswith("refused") and "Omertà" in results[1]
     assert results[2].startswith("refused")
     assert "bad arguments" in results[3]
+    # D-033: a paused racket is off limits to the Underboss
+    assert results[4].startswith("refused") and "paused" in results[4]
     r = rackets_repo.get(family.db, "demo")
     assert r is not None and r.status == "paused"
 
@@ -370,3 +373,18 @@ def test_morning_word_leads_with_the_review_queue(family: Family) -> None:
     family.db.execute("UPDATE jobs SET status='in_review' WHERE id=?", (job.id,))
     text = template(family.db)
     assert "Waiting for your review: 1" in text.splitlines()[2]
+
+
+def test_paused_racket_is_quiet_for_the_underboss(family: Family) -> None:
+    """D-033: roll call and the Morning Word name a paused racket and say nothing more."""
+    from borgata.underboss.agent.morning_word import template
+    from borgata.underboss.engine import control
+
+    family.db.execute("UPDATE rackets SET blessed = 1 WHERE id = 'demo'")
+    control.set_paused(family.db, "demo", True, actor="don")
+    word = template(family.db)
+    assert "Paused: " in word and "done," not in word
+    model = Script(call("roll_call"), call("end_tick", summary="s"))
+    _boss(family, model)
+    roll = [str(m.content) for m in model.seen[-1] if m.type == "tool"][0]
+    assert '"status": "paused"' in roll and "open_sitdowns" not in roll

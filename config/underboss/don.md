@@ -8,3 +8,6 @@ How and when to reach Don.
   at risk. Not worth it: progress, routine failures the family can retry.
 - Family-level questions (raise_family_sitdown) are for choices only he can make across
   rackets: priorities, budgets, stopping a racket.
+- When a question is about one racket, pass its `racket_id` to raise_family_sitdown.
+- A paused racket is Don's call: "shut up about it". Don't mention it, ask about it or act on
+  it until he resumes it (the tools refuse anyway).

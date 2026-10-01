@@ -121,16 +121,19 @@ def _board_row(conn: sqlite3.Connection, racket: Racket) -> BoardRow:
             (racket.id, today),
         )
     ]
+    quiet = racket.status == "paused"  # D-033: a paused racket raises no flags
     return BoardRow(
         racket=racket,
         done_today=done_today,
         in_progress=[j for j in jobs if j.status in IN_PROGRESS],
         upcoming=[j for j in jobs if j.status in UPCOMING],
-        sitdowns_open=_count(
+        sitdowns_open=0
+        if quiet
+        else _count(
             conn, "SELECT COUNT(*) FROM sitdowns WHERE racket_id = ? AND status = 'open'", racket.id
         ),
-        blocked=sum(1 for j in jobs if j.status == "blocked"),
-        stale=is_stale(conn, racket.id),
+        blocked=0 if quiet else sum(1 for j in jobs if j.status == "blocked"),
+        stale=not quiet and is_stale(conn, racket.id),
         running_hits=_count(
             conn, "SELECT COUNT(*) FROM hits WHERE racket_id = ? AND status = 'running'", racket.id
         ),
@@ -262,7 +265,8 @@ def family_sitdowns(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Open family-level sit-downs raised by the Underboss agent (§8.9)."""
     rows = conn.execute(
         "SELECT id, question, options, urgency, created_at FROM family_sitdowns "
-        "WHERE status = 'open' ORDER BY created_at"
+        "WHERE status = 'open' AND (racket_id IS NULL OR racket_id NOT IN "
+        "(SELECT id FROM rackets WHERE status = 'paused')) ORDER BY created_at"
     ).fetchall()
     return [{**dict(r), "options": json.loads(r["options"] or "[]")} for r in rows]
 
@@ -369,6 +373,9 @@ def shell(conn: sqlite3.Connection) -> dict[str, Any]:
             counts.setdefault(racket_id or "", {})[key] = n
     rackets = []
     for r in rackets_repo.list_all(conn):
+        live = counts.get(r.id, {})
+        if r.status == "paused":  # D-033: only what's still running, no asks
+            live = {k: v for k, v in live.items() if k == "running"}
         rackets.append(
             {
                 "id": r.id,
@@ -376,7 +383,7 @@ def shell(conn: sqlite3.Connection) -> dict[str, Any]:
                 "priority": r.priority,
                 "status": r.status,
                 "blessed": r.blessed,
-                **counts.get(r.id, {}),
+                **live,
             }
         )
     rackets.sort(key=lambda r: (r["status"] == "archived", r["priority"], r["name"].lower()))
@@ -386,6 +393,7 @@ def shell(conn: sqlite3.Connection) -> dict[str, Any]:
         "rackets": rackets,
         "family": family_view(conn),
         "bank_util": seven if isinstance(seven, int | float) else None,
+        "bank_detail": state.get_json(conn, "bank_detail") or {},
         "review_total": sum(r.get("review", 0) for r in rackets),
         "sitdown_total": sum(r.get("sitdowns", 0) for r in rackets),
     }

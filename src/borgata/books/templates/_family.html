@@ -1,34 +1,53 @@
+{% from "_icons.html" import icon %}
 {% set fam = shell.family if shell is defined and shell else family %}
+{% set util = shell.bank_util if shell is defined and shell else none %}
+{% set detail = shell.bank_detail if shell is defined and shell else {} %}
 <div class="row" id="family" style="gap: 8px"
-     hx-get="/fragments/family" hx-trigger="sse:ledger" hx-swap="outerHTML">
-  <form method="post" action="/family/bank" class="inline"
-        title="{% if fam.bank_open %}Claude crew allowed{% else %}Closed: local crew only{% endif %}">
-    {% if fam.bank_open %}
-      <input type="hidden" name="state" value="closed">
-      <button class="pill" aria-label="Close the Bank"><span class="led"></span>Bank
-        {% if shell is defined and shell and shell.bank_util is not none %}
-          <span class="meter"><i style="width: {{ (shell.bank_util * 100) | round | int }}%"></i></span>{{ (shell.bank_util * 100) | round | int }}%
-        {% endif %}<span class="muted">· Close the Bank</span></button>
-    {% else %}
-      <input type="hidden" name="state" value="open">
-      <button class="pill warn"><span class="led"></span>Bank closed <span class="muted">· Open the Bank</span></button>
-    {% endif %}
-  </form>
-  {% if fam.lying_low %}
-    <form method="post" action="/family/lay-low" class="inline">
-      <input type="hidden" name="on" value="0">
-      <button class="pill warn"><span class="led"></span>lying low · Back to work</button>
-    </form>
-  {% else %}
-    <form method="post" action="/family/lay-low" class="inline">
-      <input type="hidden" name="on" value="1">
-      <button class="pill" title="Pause: no new hits are dispatched"><span class="led"></span>working · Lay low</button>
-    </form>
-    <form method="post" action="/family/lay-low" class="inline"
-          onsubmit="return confirm('Lay low now and kill every running hit?')">
-      <input type="hidden" name="on" value="1">
-      <input type="hidden" name="now" value="1">
-      <button class="pill bad" title="Pause and stop running hits">Lay low now</button>
-    </form>
-  {% endif %}
+     hx-get="/fragments/family" hx-trigger="sse:ledger[!document.querySelector('#family details[open]')]" hx-swap="outerHTML">
+  <details class="pop">
+    <summary class="pill{% if not fam.bank_open %} warn{% endif %}" aria-label="The Bank">
+      <span class="led"></span>{% if fam.bank_open %}Bank open{% else %}Bank closed{% endif %}
+      {% if util is not none %}<span class="meter"><i style="width: {{ (util * 100) | round | int }}%"></i></span>{{ (util * 100) | round | int }}%{% endif %}
+      {{ icon("chevron") }}
+    </summary>
+    <div class="pop-body">
+      <h4>{{ icon("bank") }} The Bank — your Claude plan</h4>
+      {% if util is not none %}<p class="small">Weekly use: <strong>{{ (util * 100) | round | int }}%</strong> (from Claude Code's own limit report).</p>{% endif %}
+      {% if fam.bank_open %}
+        <p class="small"><strong>Open:</strong> Capos may run on Claude — always for P1 rackets, critical and escalated jobs; for P2–P4 only when the local lane is busy and weekly use is under 70%.</p>
+        <p class="small muted">Closing it: nothing new starts on Claude. Work that can run locally moves to the local crew; work that needs Claude (P1 rackets, critical or escalated jobs, rackets set to the Claude crew) waits until you reopen. Running hits finish.</p>
+      {% else %}
+        <p class="small"><strong>Closed{% if detail.get("reason") %}: {{ detail.get("reason") }}{% endif %}.</strong> Nothing new starts on Claude; Claude-only work (P1 rackets, critical or escalated jobs) waits.
+          {% if detail.get("reopen_at") %}Reopens by itself at {{ detail.get("reopen_at") | ts }} UTC.{% else %}Stays closed until you open it.{% endif %}</p>
+      {% endif %}
+      <p class="small muted">Borgata closes it by itself at 95% weekly use or when Claude reports the limit, and reopens it when the window resets.</p>
+      <form method="post" action="/family/bank">
+        <input type="hidden" name="state" value="{{ 'closed' if fam.bank_open else 'open' }}">
+        <button class="{{ '' if fam.bank_open else 'primary' }}" style="width: 100%">{{ "Close the Bank" if fam.bank_open else "Open the Bank" }}</button>
+      </form>
+    </div>
+  </details>
+  <details class="pop">
+    <summary class="pill{% if fam.lying_low %} warn{% endif %}" aria-label="Family">
+      <span class="led"></span>{% if fam.lying_low %}Lying low{% else %}Working{% endif %} {{ icon("chevron") }}
+    </summary>
+    <div class="pop-body">
+      {% if fam.lying_low %}
+        <h4>{{ icon("pause") }} The family is lying low</h4>
+        <p class="small">No new work starts anywhere. Queued and stopped hits pick up where they left off when you go back to work.</p>
+        <form method="post" action="/family/lay-low"><input type="hidden" name="on" value="0">
+          <button class="primary" style="width: 100%">{{ icon("play") }} Back to work</button></form>
+      {% else %}
+        <h4>{{ icon("pause") }} Pause the whole family</h4>
+        <form method="post" action="/family/lay-low" class="choice"><input type="hidden" name="on" value="1">
+          <button style="width: 100%">Lay low</button>
+          <p class="small muted">No new work starts. Hits already running finish their job.</p></form>
+        <form method="post" action="/family/lay-low" class="choice" onsubmit="return confirm('Stop every running hit now?')">
+          <input type="hidden" name="on" value="1"><input type="hidden" name="now" value="1">
+          <button class="danger" style="width: 100%">Lay low now</button>
+          <p class="small muted">Also stops running hits right away. Their jobs resume when you go back to work.</p></form>
+        <p class="small muted">To pause one project only, use Pause on its page — then you won't hear about it either.</p>
+      {% endif %}
+    </div>
+  </details>
 </div>

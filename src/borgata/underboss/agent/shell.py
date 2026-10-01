@@ -94,6 +94,7 @@ def brief(ctx: UnderbossContext) -> str:
         lines += ["The Morning Word is due. Starting point:", template(ctx.conn, now), ""]
     kicks = ctx.conn.execute(
         "SELECT racket_id, kind, urgency, summary FROM kickups WHERE created_at > ? "
+        "AND racket_id NOT IN (SELECT id FROM rackets WHERE status = 'paused') "
         "ORDER BY created_at DESC LIMIT 40",
         (last,),
     ).fetchall()

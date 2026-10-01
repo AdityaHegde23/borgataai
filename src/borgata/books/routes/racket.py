@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, Response
 from borgata.books import actions, queries, raw, review, wiki
 from borgata.books.web import back, db, editor_link, render, settings_of
 from borgata.db import jobs as jobs_repo
+from borgata.plugins.registry import get_registry
 
 router = APIRouter(prefix="/r/{racket_id}")
 
@@ -63,6 +64,7 @@ def racket_page(
             "dossier": editor_link(settings, racket.dossier_path),
         },
         upload_max_mb=settings.books.upload_max_mb,
+        fronts=get_registry().names("fronts"),
     )
     return render(request, "racket.html", ctx)
 
@@ -150,8 +152,11 @@ def set_flags(
     allow_escalation: Checkbox = None,
     author_name: Annotated[str, Form()] = "",
     author_email: Annotated[str, Form()] = "",
+    front: Annotated[str, Form()] = "",
 ) -> Response:
     flags = actions.parse_flags(
+        front=front,
+        fronts=tuple(get_registry().names("fronts")),
         author_name=author_name,
         author_email=author_email,
         blessed=blessed is not None,
