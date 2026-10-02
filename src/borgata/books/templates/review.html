@@ -18,6 +18,12 @@
     {% if job.status != "in_review" %}
     <div class="callout"><strong>{{ icon("check") }} Not waiting for review</strong>
       <p class="small">This task is {{ job.status | replace("_", " ") }}{% if job.status == "done" %} — it was already merged{% endif %}. This page shows its last changes for reference.</p></div>
+    {% elif wait_reason and not blockers %}
+    <p class="small muted">Borgata didn't merge this itself: {{ wait_reason }}. Change it under the project's Settings → Merging.</p>
+    <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/merge"
+          onsubmit="return confirm('Merge into {{ review.base }}?')">
+      <button class="primary">Merge into {{ review.base }}</button>
+    </form>
     {% elif blockers %}
     <div class="callout warn">
       <strong>{{ icon("alert") }} Can't merge yet</strong>
