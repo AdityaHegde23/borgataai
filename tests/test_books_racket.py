@@ -448,3 +448,14 @@ def test_task_with_its_own_target_branch(books: Books) -> None:
     books.post("/r/alpha/jobs", {"title": "Hotfix", "target_branch": "release/1"})
     assert books.conn.execute("SELECT target_branch FROM jobs").fetchone()[0] == "release/1"
     assert books.post("/r/alpha/jobs", {"title": "x", "target_branch": "-bad"}).status_code == 400
+
+
+def test_sitdown_questions_are_formatted(books: Books) -> None:
+    from borgata.books.web import fmt_agent_text
+
+    html = str(fmt_agent_text("I need your calls: (1) Which stack? (2) Tests too? <b>x</b>"))
+    assert "<ol>" in html and "<li>Which stack?</li>" in html and "&lt;b&gt;" in html
+    assert "<ol>" not in str(fmt_agent_text("Just one question (with a note)?"))
+    add_sitdown(books.conn, "s-1", "alpha", question="Calls: (1) Python or Node? (2) CLI or SDK?")
+    page = books.get("/r/alpha").text
+    assert "<li>Python or Node?</li>" in page

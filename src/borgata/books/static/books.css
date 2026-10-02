@@ -421,7 +421,11 @@ pre.log {
 }
 .sitdown + .sitdown { margin-top: 10px; }
 .sitdown.u-high { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
-.sitdown .question { font-weight: 600; font-size: 14px; }
+.sitdown .question { font-size: 14px; line-height: 1.6; margin: 4px 0 10px; }
+.sitdown .question > :first-child { margin-top: 0; }
+.sitdown .question ol, .sitdown .question ul, .bubble.prose ol { padding-left: 20px; margin: 8px 0; }
+.sitdown .question li + li, .bubble.prose ol li + li { margin-top: 6px; }
+.sitdown .question code, .bubble code { font-family: var(--mono); font-size: 12.5px; padding: 1px 5px; border-radius: 4px; background: var(--surface-3); }
 .options { display: flex; gap: 6px; flex-wrap: wrap; }
 .option { height: 26px; font-size: 12px; }
 .learnings { margin: 4px 0 0; padding-left: 16px; color: var(--muted); }
@@ -713,3 +717,4 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48
 .chip-link.st-done { opacity: 0.7; }
 select[multiple] { height: auto; padding: 4px; }
 .link-form { gap: 8px; align-items: center; } .link-form select { max-width: 420px; }
+.sitdown .ctx { margin: 0 0 10px; } .sitdown .ctx .prose { padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); margin-top: 6px; }

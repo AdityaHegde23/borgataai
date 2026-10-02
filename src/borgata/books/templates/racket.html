@@ -118,14 +118,14 @@
           <summary class="small muted">Earlier on this task ({{ s.history | length }})</summary>
           <div class="thread">
             {% for h in s.history %}
-            <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble">{{ h.question }}</div><div class="when">{{ h.created_at | ts }}</div></div></div>
+            <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble prose">{{ h.question | agent }}</div><div class="when">{{ h.created_at | ts }}</div></div></div>
             <div class="msg you"><div class="bubble">{{ h.answer }}</div><div class="when">{{ h.answered_at | ts }}</div></div>
             {% endfor %}
           </div>
         </details>
         {% endif %}
-        <p class="question">{{ s.question }}</p>
-        {% if s.context %}<pre class="log">{{ s.context }}</pre>{% endif %}
+        <div class="question prose">{{ s.question | agent }}</div>
+        {% if s.context %}<details class="ctx"><summary class="small muted">Why it's asking</summary><div class="prose small">{{ s.context | agent }}</div></details>{% endif %}
         <form method="post" action="/r/{{ racket.id }}/sitdowns/{{ s.id }}/answer" class="stack" style="gap: 8px">
           {% if s.options %}
             <div class="options">

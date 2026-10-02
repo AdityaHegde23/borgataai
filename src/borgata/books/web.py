@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -120,6 +121,25 @@ def _asset_version() -> str:
     return format(stamp, "x")[-10:]
 
 
+_ENUM = re.compile(r"(?:(?<=\s)|^)\(?(\d{1,2})[).](?=\s)")
+
+
+def fmt_agent_text(value: str | None) -> Markup:
+    """An agent's question or note as readable markdown (D-045): inline enumerations like
+    '… (1) Which stack? (2) Which tests?' become a numbered list, then markdown is rendered
+    (raw HTML stays escaped)."""
+    text = (value or "").strip()
+    if "\n" not in text and len(_ENUM.findall(text)) >= 2:
+        first = _ENUM.search(text)
+        assert first is not None
+        lead, rest = text[: first.start()].rstrip(), text[first.start() :]
+        items = [i.strip() for i in _ENUM.split(rest)[2::2]]
+        nums = _ENUM.findall(rest)
+        listed = "\n".join(f"{n}. {item}" for n, item in zip(nums, items, strict=False))
+        text = f"{lead}\n\n{listed}" if lead else listed
+    return fmt_md(text)
+
+
 def fmt_md(value: str | None) -> Markup:
     """Agent-written text as markdown; raw HTML stays escaped (html=False)."""
     return Markup(_md.render(value or ""))
@@ -135,5 +155,6 @@ templates.env.filters.update(
     web_url=web_url,
     md=fmt_md,
     since=fmt_since,
+    agent=fmt_agent_text,
 )
 templates.env.globals["asset_v"] = _asset_version()

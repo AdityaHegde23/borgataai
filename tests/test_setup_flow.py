@@ -186,5 +186,26 @@ def test_merge_refuses_a_dirty_or_wrong_checkout(
     page = books.get("/r/r/review/j-1").text  # the page says so before Don clicks (D-041)
     assert "merge yet" in page and "a.txt" in page and "disabled" in page
     res = books.post("/r/r/review/j-1/merge", headers=ORIGIN, follow_redirects=False)
-    assert res.status_code >= 400 and "Uncommitted changes" in res.text
+    assert res.status_code >= 400 and "uncommitted changes in files this merge" in res.text
     assert (repo / "a.txt").read_text() == "Don's own edit\n"
+
+
+def test_merge_goes_ahead_beside_unrelated_uncommitted_work(
+    books: TestClient, settings: Settings, tmp_path: Path
+) -> None:
+    """D-045: Don's uncommitted work elsewhere in the checkout doesn't block a merge."""
+    repo = _repo_with_branch(tmp_path)
+    conn = connect(settings.db_path)
+    enlist(conn, survey(repo), get_registry())
+    conn.execute(
+        "INSERT INTO jobs (id, racket_id, title, source, status, pr_url, created_at, "
+        "updated_at) VALUES ('j-1', 'r', 'Two', 'don', 'in_review', ?, 'x', 'x')",
+        (local_url(repo, "agent/j-1", "main"),),
+    )
+    (repo / "notes.md").write_text("Don's own notes\n")  # untracked, unrelated
+    page = books.get("/r/r/review/j-1").text
+    assert "merge yet" not in page
+    res = books.post("/r/r/review/j-1/merge", headers=ORIGIN, follow_redirects=False)
+    assert res.status_code == 303
+    assert (repo / "a.txt").read_text() == "two\n"
+    assert (repo / "notes.md").read_text() == "Don's own notes\n"  # untouched

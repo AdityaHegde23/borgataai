@@ -62,7 +62,7 @@
       <h2>{{ icon("message") }} Questions from the Underboss <span class="count">{{ family_sitdowns | length }}</span></h2>
       {% for sd in family_sitdowns %}
       <form class="sitdown u-{{ sd.urgency }}" method="post" action="/family/sitdowns/{{ sd.id }}">
-        <p class="question">{{ sd.question }}</p>
+        <div class="question prose">{{ sd.question | agent }}</div>
         {% if sd.options %}<p class="muted small">Options: {{ sd.options | join(" · ") }}</p>{% endif %}
         <div class="row"><input name="answer" required placeholder="Your answer" style="flex: 1"><button class="primary">Answer</button></div>
       </form>
