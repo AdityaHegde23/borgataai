@@ -85,3 +85,15 @@ def test_link_an_existing_task_from_the_popup(settings, make_repo: MakeRepo) -> 
     assert res.status_code == 200 and "Waits on" in res.text and "#1 Schema" in res.text
     loop = books.post(f"/r/alpha/jobs/{ids[0]}/link", {"depends_on": ids[1]})
     assert loop.status_code == 400 and "loop" in loop.text
+
+
+def test_popup_never_reads_as_a_dependency_that_isnt_there(settings, make_repo: MakeRepo) -> None:  # type: ignore[no-untyped-def]
+    """Regression: the add-dependency form was labelled 'Waits on' with a task preselected."""
+    books: Books = make_books(settings, make_repo, "alpha")
+    for title in ("Schema", "API", "Docs"):
+        books.post("/r/alpha/jobs", {"title": title})
+    ids = [r[0] for r in books.conn.execute("SELECT id FROM jobs ORDER BY seq")]
+    chains.add_deps(books.conn, ids[2], "alpha", [ids[1]])  # #3 waits on #2
+    pop = books.get(f"/r/alpha/jobs/{ids[1]}").text  # #2: unlocks #3, waits on nothing
+    assert "Waits on nothing" in pop and "Make this task wait for another" in pop
+    assert "selected disabled>Choose a task" in pop
