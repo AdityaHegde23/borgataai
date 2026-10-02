@@ -535,6 +535,8 @@ def job_detail(conn: sqlite3.Connection, racket_id: str, job_id: str) -> dict[st
         )
         else None,
         "waits": chains.why_not_start(conn, job_id),
+        "feedback": state.get(conn, f"pr_feedback:{job_id}") if job["status"] != "done" else None,
+        "note": state.get(conn, f"don_note:{job_id}") if job["status"] != "done" else None,
         "reason": reason,
         "open_sitdowns": [s for s in sitdowns if s["status"] == "open"],
         "history": [s for s in sitdowns if s["status"] == "answered"],

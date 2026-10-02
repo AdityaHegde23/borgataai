@@ -722,3 +722,4 @@ select[multiple] { height: auto; padding: 4px; }
 /* ---------- brand: the orb is Borgata's logo (D-046) ---------- */
 .brand-orb { width: 30px; height: 30px; }
 .brand:hover .brand-orb { animation-duration: 2.5s; }
+.link-add { margin-top: -6px; } .link-add summary { cursor: pointer; } .link-add .link-form { margin-top: 8px; }
