@@ -31,7 +31,8 @@ def test_racket_page(books: Books) -> None:
     page = books.get("/r/alpha")
     assert page.status_code == 200
     assert "alpha" in page.text and "unblessed" in page.text
-    assert str(books.settings.dossiers_root / "alpha") in page.text
+    assert books.racket()["dossier_path"].endswith(".borgata/dossier")
+    assert books.racket()["dossier_path"] in page.text
     assert "vscode://file" in page.text
     assert books.get("/r/ghost").status_code == 404
 

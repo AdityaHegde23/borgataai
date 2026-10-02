@@ -23,6 +23,7 @@ import structlog
 from borgata.clock import now_iso
 from borgata.db import ledger
 from borgata.db.tx import transaction
+from borgata.dossier import store
 from borgata.models import Racket
 from borgata.old_jobs import lexical, semantic
 from borgata.old_jobs.semantic import Embedder
@@ -74,6 +75,7 @@ def index_racket(
 ) -> IndexReport:
     """Index new base-branch commits; with an embedder, also embed every commit that has no
     vector for its model yet. Git and the embedder run outside transactions."""
+    store.bind_racket(conn, racket)  # the index lives in the racket's own .borgata/
     sources = sources_of(racket)
     head = _resolve_base(racket)
     state = conn.execute(

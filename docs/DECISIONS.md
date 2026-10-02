@@ -187,3 +187,19 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Decision:** the Bank and the family state are each one pill that opens a short explanation with its action (one "Working ▾" menu holds Lay low and Lay low now, with what each does). Closing the Bank from the Books records `by: don`, so the engine never reopens it on its own. Home gets depth and motion: soft ambient glow, glass panels, an animated Underboss orb, the Morning Word and answers rendered as markdown and revealed word by word the first time they're seen, Ask the Underboss as a chat thread with typing dots and suggestion chips (sent with htmx, Enter to send), count-up stats and a live "family is working" dot. All motion respects `prefers-reduced-motion`.
 **Why:** Don: two lay-low buttons were confusing, the Bank was unexplained, and Home "looks like an md file, not an AI application".
 **Undo:** `_family.html`, `home.html`, `_questions.html` and the home section of `books.css` / `books.js`.
+
+### D-037 · 2026-10-01 · A racket's knowledge lives in the racket (`.borgata/`), the family's in `~/.borgata/`
+**Decision:** like Claude Code's `.claude/`, everything Borgata keeps about a racket lives in the racket's own folder:
+
+```
+<racket>/.borgata/
+  racket.yaml, rules.md, context.md    optional config, yours to commit or not (unchanged)
+  dossier/raw/, dossier/wiki/           documents and knowledge base: git-ignored by default
+  local/index.db, local/checkpoints.db  machine state: facts, search index, vectors, old-jobs
+                                        index; the Consigliere's memory. Never committed.
+```
+
+`.borgata/.gitignore` lists `dossier/`, `local/` and itself, so git (and a client) sees no change; deleting its `dossier/` line shares the knowledge base through git. One folder with parts, rather than two sibling dot-folders, so there is one thing to find, one path out of vetting scope (`.borgata/` already was), and the same "shared vs local" split `.claude/` uses. Code: each dossier's `index.db` is ATTACHed as schema `store` to the connection that uses it (`dossier/store.py`); the family DB no longer has the dossier or old-jobs tables (migration 009), so the existing SQL resolves there. A connection has at most one store attached; each store records its owner namespace and refuses any other, and switching stores inside a transaction is refused — isolation is now physical. The Capo snapshot copies only `wiki/` and `raw/`. The family's own state moves out of this repo to `~/.borgata/` (`data_dir`): the Books' DB, the Underboss's dossier and checkpoints, logs, `run/`, worktrees, and hit folders (they briefly hold Keychain-resolved associate secrets, which must never sit in a project folder). Existing data was moved by hand (no migration tool: there were only test rackets). Read-only folders are refused at survey (D-035).
+**Why:** Don: "anything related or needed within a racket needs to be maintained in the racket folder… similar to how we have .claude", and racket material shouldn't sit in Borgata's own repo.
+**Trade-off:** `git clean -x` in the racket deletes its dossier; backup stays open (#28).
+**Undo:** `dossier/store.py`, `store.racket_dir`, migration 009, `data_dir` in `config/borgata.toml`.

@@ -1,7 +1,7 @@
 """Dossier namespaces: 'racket:<id>' for a racket, 'underboss' for the Underboss (§7.4).
 
 The namespace keys every derived-index row and structured fact. The folder on disk is
-`<dossiers_root>/<id>/` or `<dossiers_root>/underboss/`.
+`<racket>/.borgata/dossier/` or `<dossiers_root>/underboss/`.
 """
 
 from __future__ import annotations

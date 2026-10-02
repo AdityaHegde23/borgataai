@@ -69,7 +69,7 @@ def make_books(settings: Settings, make_repo: MakeRepo, *rackets: str) -> Books:
 def enlist_racket(
     conn: sqlite3.Connection, settings: Settings, make_repo: MakeRepo, name: str
 ) -> Racket:
-    return enlist(conn, pushing(survey(make_repo(name))), get_registry(), settings.dossiers_root)
+    return enlist(conn, pushing(survey(make_repo(name))), get_registry())
 
 
 def add_job(

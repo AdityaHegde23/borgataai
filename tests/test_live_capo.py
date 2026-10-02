@@ -46,7 +46,7 @@ def test_same_small_job_on_both_crews(
     git = ["git", "-C", str(repo), "-c", "user.name=don", "-c", "user.email=don@example.com"]
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
-    enlist(db, survey(repo), get_registry(), settings.dossiers_root)
+    enlist(db, survey(repo), get_registry())
     rackets_repo.set_blessed(db, f"calc-{crew}", True)
     job = jobs_repo.create(db, f"calc-{crew}", JOB[0], description=JOB[1])
 

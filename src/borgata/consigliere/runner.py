@@ -7,7 +7,7 @@ libraries). The tick either starts fresh or resumes the racket's interrupted thr
   otherwise there is nothing to do yet.
 - waiting on a sit-down: resume with Don's answer once he has given one.
 
-Checkpoints live in `data/checkpoints.db`, separate from the Books' SQLite (§7.3).
+Checkpoints live in the racket's `.borgata/local/checkpoints.db`, separate from the Books' SQLite.
 """
 
 from __future__ import annotations
@@ -36,12 +36,14 @@ from borgata.db import rackets as rackets_repo
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.connection import connect
 from borgata.db.tx import transaction
+from borgata.dossier.store import local_dir
 from borgata.plugins.registry import Registry, get_registry
 
 logger = structlog.get_logger(__name__)
 RUNNER_PID = "runner.pid"
 TICK_SECONDS = 15 * 60
 TICK_TOKENS = 400_000
+CHECKPOINTS = "checkpoints.db"  # in the racket's .borgata/local/ (D-037)
 
 
 @dataclass(frozen=True)
@@ -79,10 +81,10 @@ def run_tick(
     )
     if model is None and not fallback:
         model = bind(make_model(ctx))
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    saver = SqliteSaver(
-        sqlite3.connect(settings.data_dir / "checkpoints.db", check_same_thread=False)
-    )
+    # The Consigliere's memory is the racket's: it lives in <racket>/.borgata/ (D-037).
+    local = local_dir(racket.dossier_path)
+    local.mkdir(parents=True, exist_ok=True)
+    saver = SqliteSaver(sqlite3.connect(local / CHECKPOINTS, check_same_thread=False))
     graph = build_graph(ctx, model, saver)
     config: dict[str, Any] = {
         "configurable": {"thread_id": racket.id},

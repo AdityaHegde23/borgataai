@@ -61,7 +61,9 @@ def test_construction_checks_the_folder_matches_the_namespace(
 ) -> None:
     path = dossier_dir(tmp_path, "alpha")
     create_skeleton(path, created_by="test")
-    with pytest.raises(DossierError, match="does not belong"):
+    DossierTools(db, "racket:alpha", path, no_secrets, actor="consigliere:alpha")
+    # D-037: the folder's index.db records its owner; another racket can't bind it.
+    with pytest.raises(DossierError, match="belongs to 'racket:alpha'"):
         DossierTools(db, "racket:bravo", path, no_secrets, actor="consigliere:bravo")
     with pytest.raises(DossierError):
         DossierTools(db, "alpha", path, no_secrets, actor="x")

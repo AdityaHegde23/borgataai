@@ -13,6 +13,8 @@ from borgata.dossier.search import search
 from borgata.dossier.write import WriteResult, index_entries, write_page
 from tests.dossier_helpers import NS, ledger_actions, make_dossier, no_secrets
 
+pytestmark = pytest.mark.usefixtures("dossier_store")
+
 BODY = "# Auth\n\nTokens come from [[modules/session]].\n"
 
 

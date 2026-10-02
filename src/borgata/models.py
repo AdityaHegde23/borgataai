@@ -35,7 +35,7 @@ class Racket:
     racket_path: Path
     context_path: str
     rules_path: str
-    dossier_path: Path  # Borgata-side: <dossiers_root>/<id>/ (raw/ + wiki/)
+    dossier_path: Path  # <racket>/.borgata/dossier/: raw/ + wiki/ (D-037)
     blessed: bool = False
     status: RacketStatus = "active"
     priority: Priority = "P3"

@@ -130,7 +130,7 @@ def _enlist(
         "vetting": [v.model_dump() for v in spec.vetting],
         "crew": "claude" if config == "borgata_claude" else "local",
     }
-    racket = enlist(conn, Draft(repo.resolve(), fields), registry, settings.dossiers_root)
+    racket = enlist(conn, Draft(repo.resolve(), fields), registry)
     rackets_repo.set_blessed(conn, racket.id, True)
     return racket.id
 

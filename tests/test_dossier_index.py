@@ -10,6 +10,8 @@ from borgata.dossier.namespace import DossierError
 from borgata.dossier.search import fts_query, neighbors, read_page, search
 from tests.dossier_helpers import NS, hand_page, ledger_actions, make_dossier
 
+pytestmark = pytest.mark.usefixtures("dossier_store")
+
 
 @pytest.fixture
 def wiki(tmp_path: Path) -> Path:

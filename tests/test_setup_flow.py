@@ -46,8 +46,8 @@ def test_a_plain_folder_is_enlisted_only_with_init_git(settings: Settings, tmp_p
     assert draft.needs_git and draft.fields["front"] == "local"
     assert draft.fields["trade"] == "python"
     with pytest.raises(EnlistError, match="initialise git"):
-        enlist(conn, draft, get_registry(), settings.dossiers_root)
-    racket = enlist(conn, survey(folder), get_registry(), settings.dossiers_root, init_git=True)
+        enlist(conn, draft, get_registry())
+    racket = enlist(conn, survey(folder), get_registry(), init_git=True)
     assert (folder / ".git").is_dir() and ".env" in (folder / ".gitignore").read_text()
     tracked = subprocess.run(
         ["git", "-C", str(folder), "ls-files"], capture_output=True, text=True
@@ -143,7 +143,7 @@ def test_local_review_merge_and_send_back(
 ) -> None:
     repo = _repo_with_branch(tmp_path)
     conn = connect(settings.db_path)
-    enlist(conn, survey(repo), get_registry(), settings.dossiers_root)
+    enlist(conn, survey(repo), get_registry())
     url = local_url(repo, "agent/j-1", "main")
     for jid in ("j-1", "j-2"):
         conn.execute(
@@ -176,7 +176,7 @@ def test_merge_refuses_a_dirty_or_wrong_checkout(
 ) -> None:
     repo = _repo_with_branch(tmp_path)
     conn = connect(settings.db_path)
-    enlist(conn, survey(repo), get_registry(), settings.dossiers_root)
+    enlist(conn, survey(repo), get_registry())
     conn.execute(
         "INSERT INTO jobs (id, racket_id, title, source, status, pr_url, created_at, "
         "updated_at) VALUES ('j-1', 'r', 'Two', 'don', 'in_review', ?, 'x', 'x')",

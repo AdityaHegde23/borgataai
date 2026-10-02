@@ -20,11 +20,11 @@ def books(settings: Settings, make_repo: MakeRepo) -> Books:
 
 
 def _raw(books: Books) -> Path:
-    return books.settings.dossiers_root / "alpha" / "raw"
+    return Path(books.racket()["dossier_path"]) / "raw"
 
 
 def _wiki(books: Books) -> Path:
-    return books.settings.dossiers_root / "alpha" / "wiki"
+    return Path(books.racket()["dossier_path"]) / "wiki"
 
 
 def _upload(books: Books, name: str, data: bytes = b"hello") -> int:
@@ -64,7 +64,7 @@ def test_upload_several_files(books: Books) -> None:
 def test_upload_rejects_bad_names(books: Books, name: str) -> None:
     assert _upload(books, name) == 400
     assert books.whispers("raw_added") == []
-    dossier = books.settings.dossiers_root / "alpha"
+    dossier = Path(books.racket()["dossier_path"])
     assert not (dossier / "escape.txt").exists()
     assert sorted(p.name for p in _raw(books).iterdir()) == ["README.md"]
 
@@ -121,8 +121,8 @@ def test_wiki_links_and_backlinks(books: Books) -> None:
 
     arch = books.get("/r/alpha/wiki/architecture").text
     assert 'href="/r/alpha/wiki/context">context</a></li>' in arch  # backlink from context
-    assert wiki.backlinks(books.settings.dossiers_root / "alpha", "gotchas") == ["context"]
-    assert wiki.backlinks(books.settings.dossiers_root / "alpha", "context") == ["architecture"]
+    assert wiki.backlinks(Path(books.racket()["dossier_path"]), "gotchas") == ["context"]
+    assert wiki.backlinks(Path(books.racket()["dossier_path"]), "context") == ["architecture"]
 
     missing = books.get("/r/alpha/wiki/nowhere")
     assert missing.status_code == 404 and "Create" in missing.text
@@ -151,7 +151,7 @@ def test_wiki_rejects_bad_page_names(books: Books, name: str) -> None:
 def test_wiki_traversal_via_encoded_path(books: Books) -> None:
     res = books.post("/r/alpha/wiki/..%2F..%2Fescape", {"text": "x"})
     assert res.status_code in (400, 404)
-    assert not (books.settings.dossiers_root / "escape.md").exists()
+    assert not (Path(books.racket()["dossier_path"]).parent / "escape.md").exists()
     assert books.whispers("wiki_edited") == []
 
 

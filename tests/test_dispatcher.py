@@ -95,7 +95,7 @@ def test_dossier_is_read_only_to_the_capo(family: Family) -> None:
     family.send(family.job())
     [call] = family.calls()
     assert call["add_dir_writes"] == ["refused"]
-    wiki = family.settings.dossiers_root / "demo" / "wiki"
+    wiki = family.repo / ".borgata" / "dossier" / "wiki"
     assert not (wiki / "capo-was-here.md").exists()
     assert (wiki / "context.md").read_text() == "business context\n"
 

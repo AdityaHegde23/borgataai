@@ -550,10 +550,11 @@ def _snapshot_dossier(source: Path, dest: Path) -> Path:
     the real one, whatever its tools allow."""
     if dest.exists():
         _drop_snapshot(dest.parent)
-    if source.is_dir():
-        shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".*"))
-    else:
-        (dest / "wiki").mkdir(parents=True)
+    # Only the documents and the wiki: never index.db, agent memory or the manifest.
+    for part in ("wiki", "raw"):
+        if (source / part).is_dir():
+            shutil.copytree(source / part, dest / part, ignore=shutil.ignore_patterns(".*"))
+    (dest / "wiki").mkdir(parents=True, exist_ok=True)
     for path in [dest, *dest.rglob("*")]:
         mode = path.stat().st_mode
         path.chmod(mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))

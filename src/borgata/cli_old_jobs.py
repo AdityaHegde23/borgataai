@@ -14,6 +14,7 @@ from borgata.config import Settings, load_settings
 from borgata.db import rackets as rackets_repo
 from borgata.db.connection import connect
 from borgata.db.migrate import current_version, discover
+from borgata.dossier import store
 from borgata.models import Racket
 from borgata.old_jobs.index import OldJobsError, index_racket
 from borgata.old_jobs.search import format_for_contract, search_old_jobs
@@ -97,7 +98,8 @@ def search_cmd(
 ) -> None:
     """Show the racket's closest past changes for a query."""
     settings = _settings()
-    with _racket_db(settings, racket_id) as (conn, _racket):
+    with _racket_db(settings, racket_id) as (conn, racket):
+        store.bind_racket(conn, racket)
         results = search_old_jobs(
             conn, racket_id, query, k=k, embedder=_embedder(settings) if semantic else None
         )

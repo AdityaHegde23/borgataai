@@ -216,7 +216,7 @@ def _boss(family: Family, model: Script | None, fallback: bool = False) -> str:
 def test_an_order_reaches_the_right_consigliere_and_nowhere_else(
     family: Family, make_repo: MakeRepo
 ) -> None:
-    other = enlist(family.db, survey(make_repo("other")), REG, family.settings.dossiers_root)
+    other = enlist(family.db, survey(make_repo("other")), REG)
     rackets_repo.set_blessed(family.db, other.id, True)
     _boss(
         family,

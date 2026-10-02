@@ -66,7 +66,7 @@ def test_add_racket_flow(settings: Settings, make_repo: MakeRepo) -> None:
     row = books.racket("shop")
     assert row["name"] == "Shop" and row["blessed"] == 0
     assert books.ledger("racket_enlisted")[0]["actor"] == "don"
-    assert (settings.dossiers_root / "shop" / "raw").is_dir()
+    assert (repo / ".borgata" / "dossier" / "raw").is_dir()  # D-037: in the racket
     assert "Shop" in books.get("/").text
 
     again = books.post("/rackets/enlist", form)

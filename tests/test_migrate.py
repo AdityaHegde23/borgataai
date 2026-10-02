@@ -15,7 +15,6 @@ TABLES = {
     "hits",
     "kickups",
     "sitdowns",
-    "dossier",
     "whispers",
     "ledger",
     "wires",
@@ -28,6 +27,7 @@ def test_migrate_creates_family_tables_in_wal_mode(tmp_path: Path) -> None:
     latest = len(discover(MIGRATIONS))
     assert migrate(conn, MIGRATIONS) == list(range(1, latest + 1))
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert not {n for n in names if n.startswith(("dossier", "old_job"))}  # D-037: per dossier
     assert names >= TABLES
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1

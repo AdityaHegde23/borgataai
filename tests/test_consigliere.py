@@ -207,7 +207,7 @@ def test_crew_floor_cant_be_undercut(family: Family) -> None:
 
 def test_cant_reach_another_racket(family: Family, make_repo: MakeRepo) -> None:
     other = make_repo("other")
-    racket = enlist(family.db, pushing(survey(other)), REG, family.settings.dossiers_root)
+    racket = enlist(family.db, pushing(survey(other)), REG)
     rackets_repo.set_blessed(family.db, racket.id, True)
     foreign = jobs_repo.create(family.db, racket.id, "not yours")
     DossierTools(
@@ -286,7 +286,7 @@ def test_dossier_writes_go_through_guards(family: Family) -> None:
     assert results[0].startswith("updated context") and "glossary" in results[0]  # fixture seeds it
     assert results[1].startswith("refused:")
     assert results[2] == "fact focus set"
-    index = (family.settings.dossiers_root / "demo" / "wiki" / "index.md").read_text()
+    index = (family.repo / ".borgata" / "dossier" / "wiki" / "index.md").read_text()
     assert "[[context]]" in index
 
 

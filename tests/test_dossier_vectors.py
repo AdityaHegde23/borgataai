@@ -247,21 +247,22 @@ def test_namespaces_never_see_each_others_pages(db: sqlite3.Connection, tmp_path
     write(beta, "modules/auth", AUTH_BODY, summary="Credential checks")
     write(beta, "secrets-of-beta", "# Beta only\n\nThe export job of beta, authentication.\n")
 
-    assert set(vector_rows(db, "racket:alpha")) == {"exports"}
-    assert set(vector_rows(db, "racket:beta")) == {"modules/auth", "secrets-of-beta"}
+    # D-037: each dossier has its own index.db; reading one means binding it.
+    assert set(vector_rows(alpha._store(), "racket:alpha")) == {"exports"}
+    assert set(vector_rows(beta._store(), "racket:beta")) == {"modules/auth", "secrets-of-beta"}
     for query in ("signin", "authentication credentials", "beta", "export job", "Beta only"):
         pages = {h.page for h in alpha.search(query)}
         assert pages <= {"exports"}, query
     embedder = fake()
-    assert {p for p, _ in vectors.similar(db, "racket:alpha", "signin", embedder, limit=50)} <= {
-        "exports"
-    }
+    assert {
+        p for p, _ in vectors.similar(alpha._store(), "racket:alpha", "signin", embedder, limit=50)
+    } <= {"exports"}
     # Beta still finds its own page by meaning.
     assert beta.search("signin")[0].page == "modules/auth"
     # Rebuilding or syncing one namespace leaves the other's vectors alone.
     alpha.rebuild()
     alpha.sync()
-    assert set(vector_rows(db, "racket:beta")) == {"modules/auth", "secrets-of-beta"}
+    assert set(vector_rows(beta._store(), "racket:beta")) == {"modules/auth", "secrets-of-beta"}
 
 
 # -- wiring -----------------------------------------------------------------------------------

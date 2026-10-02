@@ -17,6 +17,7 @@ import structlog
 
 from borgata.clock import now_iso
 from borgata.db import ledger
+from borgata.dossier import store
 from borgata.dossier.index import reindex_page
 from borgata.dossier.namespace import (
     DossierError,
@@ -79,6 +80,7 @@ def lint(
 ) -> list[Finding]:
     """Run every check, store the findings in `family`, ledger it and log it."""
     check_namespace(namespace)
+    store.bind(conn, dossier_dir, namespace)
     findings = find_problems(dossier_dir, max_chars=max_chars)
     counts = dict(sorted(Counter(f.kind for f in findings).items()))
     state = {
