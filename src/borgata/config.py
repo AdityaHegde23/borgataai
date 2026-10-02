@@ -58,6 +58,7 @@ class EngineSettings(BaseModel):
     claude_capo_lanes: int = 3
     local_agent_lanes: int = 1
     claude_agent_lanes: int = 2
+    idle_work_tick_min: int = 30  # startable work and no Capo: tick a racket this often
     stall_min: float = 10.0
     starvation_h: float = 6.0
     stale_racket_h: float = 24.0
