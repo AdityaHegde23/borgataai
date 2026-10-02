@@ -297,10 +297,17 @@ def _ledger_counts(
 
 
 def _denials(result: str) -> int:
+    """Denials that hit the deny list (D-044); older hits only carry the raw list."""
     try:
-        denials = json.loads(result).get("permission_denials")
-    except (ValueError, AttributeError):
+        data = json.loads(result)
+    except ValueError:
         return 0
+    if not isinstance(data, dict):
+        return 0
+    forbidden = data.get("forbidden_denials")
+    if isinstance(forbidden, int):
+        return forbidden
+    denials = data.get("permission_denials")
     return len(denials) if isinstance(denials, list) else 0
 
 

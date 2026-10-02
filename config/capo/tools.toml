@@ -1,18 +1,46 @@
-# Default Capo tool permissions (docs/PROJECT.md §8.3). A racket's `capo_tools` adds to
+# Default Capo tool permissions (docs/PROJECT.md §8.3, D-044). A racket's `capo_tools` adds to
 # these; its `deny` adds denials. Nothing here can be widened by a racket: deny always wins.
+#
+# A Capo works in its own git worktree on its own job branch, so it gets what everyday
+# development needs there: editing, building, testing, installing dependencies, file-level
+# git. What stays denied is anything that reaches past that branch or this machine: pushing,
+# remotes, git config, other worktrees, switching branches, network tools, sudo, publishing.
+# Vetting still checks every diff (scope, Omertà, commit hygiene) before anything is merged.
 
 allow = [
-  "Read", "Edit", "Write", "Glob", "Grep", "Task",
+  "Read", "Edit", "Write", "Glob", "Grep", "Task", "TodoWrite",
+  # git, within the job branch
   "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)",
   "Bash(git add*)", "Bash(git commit*)", "Bash(git mv*)", "Bash(git rm*)",
+  "Bash(git restore*)", "Bash(git stash*)", "Bash(git checkout-index*)", "Bash(git apply*)",
+  "Bash(git ls-files*)", "Bash(git blame*)", "Bash(git grep*)", "Bash(git rev-parse*)",
+  "Bash(git update-index*)", "Bash(git clean -n*)",
+  # files and shell basics
   "Bash(ls*)", "Bash(pwd)", "Bash(cat*)", "Bash(head*)", "Bash(tail*)", "Bash(wc*)",
-  "Bash(pytest*)", "Bash(python -m pytest*)", "Bash(python3 -m pytest*)", "Bash(uv run*)", "Bash(npm test*)", "Bash(npm run*)",
+  "Bash(mkdir*)", "Bash(cp*)", "Bash(mv*)", "Bash(touch*)", "Bash(chmod*)", "Bash(ln -s*)",
+  "Bash(rm *)", "Bash(find*)", "Bash(grep*)", "Bash(rg*)", "Bash(sed*)", "Bash(awk*)",
+  "Bash(sort*)", "Bash(uniq*)", "Bash(diff*)", "Bash(echo*)", "Bash(printf*)", "Bash(test*)",
+  "Bash(which*)", "Bash(file*)", "Bash(du*)", "Bash(tree*)", "Bash(jq*)", "Bash(xargs*)",
+  "Bash(tar*)", "Bash(unzip*)", "Bash(sleep*)", "Bash(true)", "Bash(cd*)",
+  # Python
+  "Bash(python*)", "Bash(python3*)", "Bash(pytest*)", "Bash(uv*)", "Bash(pip install*)",
+  "Bash(pip3 install*)", "Bash(ruff*)", "Bash(pyright*)", "Bash(mypy*)",
+  # JavaScript / TypeScript
+  "Bash(node*)", "Bash(npm*)", "Bash(npx*)", "Bash(pnpm*)", "Bash(yarn*)", "Bash(bun*)",
+  "Bash(tsc*)", "Bash(vite*)", "Bash(vitest*)", "Bash(jest*)", "Bash(eslint*)",
+  "Bash(prettier*)",
+  # builds and other stacks
+  "Bash(make*)", "Bash(cargo*)", "Bash(go *)", "Bash(dotnet*)", "Bash(mvn*)", "Bash(gradle*)",
+  "Bash(./gradlew*)", "Bash(bash *.sh*)", "Bash(sh *.sh*)", "Bash(./*.sh*)",
 ]
 
 deny = [
   "Bash(git push*)", "Bash(git checkout*)", "Bash(git switch*)", "Bash(git reset --hard*)",
   "Bash(git branch -D*)", "Bash(git worktree*)", "Bash(git remote*)", "Bash(git config*)",
-  "Bash(curl*)", "Bash(wget*)", "Bash(ssh*)", "Bash(scp*)",
-  "Bash(rm -rf*)", "Bash(sudo*)",
+  "Bash(git clean -f*)", "Bash(git clean -d*)", "Bash(git clean -x*)",
+  "Bash(curl*)", "Bash(wget*)", "Bash(ssh*)", "Bash(scp*)", "Bash(rsync*)", "Bash(nc *)",
+  "Bash(rm -rf /*)", "Bash(rm -rf ~*)", "Bash(rm -rf ..*)", "Bash(sudo*)",
+  "Bash(npm publish*)", "Bash(pnpm publish*)", "Bash(yarn publish*)", "Bash(uv publish*)",
+  "Bash(twine*)", "Bash(cargo publish*)", "Bash(gh *)", "Bash(az *)",
   "WebFetch", "WebSearch",
 ]

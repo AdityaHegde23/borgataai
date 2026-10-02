@@ -19,6 +19,7 @@ Two halves, so the engine can queue work and start it later in a separate proces
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import json
 import os
 import shutil
@@ -477,6 +478,11 @@ def _finish(
         "structured": structured,
         "text": str(raw.get("result") or "")[:_RESULT_TEXT_CAP],
         "permission_denials": raw.get("permission_denials") or [],
+        # Only attempts at something the family denies count toward the P1 (D-044); a
+        # command that simply isn't on the allow list is no alarm.
+        "forbidden_denials": _forbidden_count(
+            settings, racket, raw.get("permission_denials") or []
+        ),
         "num_turns": raw.get("num_turns"),
         "duration_ms": raw.get("duration_ms"),
         "commits": commits,
@@ -595,6 +601,24 @@ def _tools(tools_toml: Path, racket: Racket) -> tuple[list[str], list[str]]:
     deny = _unique([*fam.get("deny", []), *extra.get("deny", [])])
     allow = [a for a in _unique([*fam.get("allow", []), *extra.get("allow", [])]) if a not in deny]
     return allow, deny
+
+
+def _forbidden_count(settings: Settings, racket: Racket, denials: list[Any]) -> int:
+    """Denied tool calls that match the deny list (not merely missing from the allow list)."""
+    try:
+        _allow, deny = _tools(settings.home / "config" / "capo" / "tools.toml", racket)
+    except OSError:
+        return len(denials)
+    patterns = [(d.split("(", 1)[0], d[d.index("(") + 1 : -1] if "(" in d else None) for d in deny]
+    n = 0
+    for d in denials:
+        name = str((d or {}).get("tool_name") or "")
+        command = str(((d or {}).get("tool_input") or {}).get("command") or "")
+        for tool, pattern in patterns:
+            if tool == name and (pattern is None or fnmatch.fnmatchcase(command, pattern)):
+                n += 1
+                break
+    return n
 
 
 def _builtin_tools(allow: list[str], deny: list[str], *, local: bool = False) -> list[str]:

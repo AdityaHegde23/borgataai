@@ -458,3 +458,15 @@ def test_drop_job_only_for_the_consiglieres_own_jobs(family: Family) -> None:
         "SELECT metrics FROM kickups WHERE kind = 'blocked' ORDER BY created_at DESC"
     ).fetchone()
     assert dons.id in kick["metrics"]
+
+
+def test_capo_results_reach_a_long_tick(family: Family, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D-044: a Capo that finishes during a tick is reviewed and reported after the next tool
+    call, not left in 'vetting' until the following tick."""
+    from borgata.consigliere import muster
+
+    calls = iter([[], ["#8 j-x hit h-1 succeeded: vetting passed: open_pr."]])
+    monkeypatch.setattr(muster, "review_finished", lambda ctx: next(calls, []))
+    model = Script(call("list_jobs"), call("end_tick", summary="s"))
+    tick(family, model)
+    assert "Meanwhile" in tool_results(model)[0] and "vetting passed" in tool_results(model)[0]
