@@ -202,3 +202,15 @@ def test_two_ticks_of_one_racket_never_run_at_once(family: Family) -> None:
             assert not second
     with _racket_lock(racket) as again:
         assert again
+
+
+def test_idle_racket_with_startable_work_gets_a_tick(family: Family) -> None:
+    family.job()  # a task that could start
+    spawns = Spawns()
+    [first] = _engine(family, spawns).tick(family.db).ticks
+    hits_repo.finish(family.db, first, status="succeeded", exit_reason="finished: s")
+    family_db.put(family.db, "consigliere_last_tick:demo", datetime.now(UTC).isoformat())
+    soon = datetime.now(UTC) + timedelta(minutes=5)
+    assert _engine(family, spawns, soon).tick(family.db).ticks == []  # not yet
+    later = datetime.now(UTC) + timedelta(minutes=31)
+    assert len(_engine(family, spawns, later).tick(family.db).ticks) == 1

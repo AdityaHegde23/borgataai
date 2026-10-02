@@ -316,6 +316,9 @@ class Engine:
             woken = family.get(conn, f"consigliere_wake:{racket.id}") is not None
             last = _parse(family.get(conn, f"consigliere_last_tick:{racket.id}"))
             scheduled = last is None or now - last > timedelta(hours=self.cfg.consigliere_tick_h)
+            # Work that could start but nobody is on it: tick again soon (D-043).
+            idle = last is None or now - last > timedelta(minutes=self.cfg.idle_work_tick_min)
+            scheduled = scheduled or (idle and _startable_and_idle(conn, racket.id))
             if woken or scheduled:
                 due.append((not woken, racket))  # woken rackets first
         due.sort(
@@ -751,6 +754,23 @@ def _queued_at(conn: sqlite3.Connection, hit: Hit, now: datetime) -> datetime:
         (f'%"hit": "{hit.id}"%',),
     ).fetchone()
     return (_parse(row["ts"]) if row else None) or now
+
+
+def _startable_and_idle(conn: sqlite3.Connection, racket_id: str) -> bool:
+    """The racket has a job that may start now and no Capo queued or running."""
+    busy = conn.execute(
+        "SELECT 1 FROM hits WHERE racket_id = ? AND role = 'capo' "
+        "AND status IN ('queued', 'running')",
+        (racket_id,),
+    ).fetchone()
+    if busy is not None:
+        return False
+    for (job_id,) in conn.execute(
+        "SELECT id FROM jobs WHERE racket_id = ? AND status IN ('backlog', 'ready')", (racket_id,)
+    ).fetchall():
+        if chains.why_not_start(conn, job_id) is None:
+            return True
+    return False
 
 
 def _alive(pid: int, expect: str | None = None) -> bool:
