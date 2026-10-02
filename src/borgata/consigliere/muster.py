@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import json
 
+from borgata.clock import now_iso
 from borgata.consigliere import oldjobs
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.guards import is_clean_safe
-from borgata.db import family
+from borgata.consigliere.review import review_hit
+from borgata.consigliere.tools.base import pending
+from borgata.db import chains, family
 from borgata.db import jobs as jobs_repo
 from borgata.db.sitdowns import NO_WAIT_THREAD
 from borgata.db.tx import transaction
@@ -42,21 +45,40 @@ def brief(ctx: TickContext) -> str:
     if orders:
         lines += ["Orders from the Underboss (follow them within your rules):"]
         lines += [f"- {o.get('text', '')}" for o in orders] + [""]
+    results = review_finished(ctx)
+    if results:
+        lines += ["Capo results since your last tick (vetting already ran):"]
+        lines += [f"- {text}" for text in results] + [""]
     jobs = [
         j
         for j in jobs_repo.list_for_racket(ctx.conn, r.id)
         if j.status not in ("done", "cancelled")
     ][:MAX_JOBS]
     lines.append("Open jobs:" if jobs else "Open jobs: none.")
+    startable: list[str] = []
     for j in jobs:
         crit = " CRITICAL" if j.critical else ""
-        lines.append(f"- {j.id} [{j.status}] p{j.priority}{crit} attempts {j.attempts}: {j.title}")
+        why = chains.why_not_start(ctx.conn, j.id)
+        chain = f" ({why})" if why else ""
+        lines.append(
+            f"- #{j.seq} {j.id} [{j.status}] p{j.priority}{crit} attempts {j.attempts}"
+            f"{chain}: {j.title}"
+        )
+        if why is None and j.status in ("backlog", "ready") and not _has_capo(ctx, j.id):
+            startable.append(f"#{j.seq}")
         feedback = family.get(ctx.conn, f"pr_feedback:{j.id}")
         if feedback:
             lines.append(f"  PR feedback: {feedback[:400]}")
         note = family.get(ctx.conn, f"don_note:{j.id}")
         if note:  # Don sent a blocked task back with this (D-040)
             lines.append(f"  Don's note when he sent it back: {note[:600]}")
+    if startable:
+        lines += [
+            "",
+            f"Ready to start now (nothing unfinished before them): {', '.join(startable)}. "
+            "Start every one you can this tick with send_capo: they run side by side on the "
+            "Claude crew and queue for the local crew. Don't wait for one to finish.",
+        ]
     lines += ["", "Recent Capo hits:"]
     rows = ctx.conn.execute(
         "SELECT id, job_id, crew, status, result FROM hits WHERE racket_id = ? AND role = 'capo' "
@@ -81,6 +103,58 @@ def brief(ctx: TickContext) -> str:
         index.read_text()[:INDEX_CAP] if index.is_file() else "(empty)",
     ]
     return "\n".join(lines)
+
+
+REVIEW_SINCE = "capo_review_since"  # family: when muster-time review began (D-043)
+
+
+def review_finished(ctx: TickContext) -> list[str]:
+    """Review each Capo hit of this racket that finished since its tick moved on (D-043):
+    vetting, escalation and learnings run once, in code; the agent gets the outcome."""
+    since = family.get(ctx.conn, REVIEW_SINCE)
+    if since is None:  # older hits were reviewed the old way, inside their own tick
+        with transaction(ctx.conn):
+            family.put(ctx.conn, REVIEW_SINCE, now_iso())
+        return []
+    p = pending(ctx) or {}
+    rows = ctx.conn.execute(
+        "SELECT h.id FROM hits h JOIN jobs j ON j.id = h.job_id WHERE h.racket_id = ? "
+        "AND h.role = 'capo' AND h.ended_at IS NOT NULL AND h.ended_at >= ? "
+        "AND j.status != 'cancelled' ORDER BY h.ended_at",
+        (ctx.racket.id, since),
+    ).fetchall()
+    out: list[str] = []
+    for (hit_id,) in rows:
+        key = f"capo_reviewed:{hit_id}"
+        if hit_id == p.get("hit") or family.get(ctx.conn, key) is not None:
+            continue
+        with transaction(ctx.conn):
+            family.put(ctx.conn, key, now_iso())  # once, even if the review below fails
+        result = review_hit(ctx, hit_id)
+        job = jobs_repo.get(ctx.conn, str(result["job"]))
+        seq = f"#{job.seq}" if job else result["job"]
+        vetting = result.get("vetting") or {}
+        verdict = (
+            "vetting passed: open_pr"
+            if vetting.get("passed")
+            else f"not passed ({(result.get('escalation') or {}).get('next', 'retry')})"
+        )
+        out.append(
+            f"{seq} {result['job']} hit {hit_id} {result['status']}: {verdict}. "
+            f"{(result.get('summary') or '')[:200]}"
+        )
+    return out
+
+
+def _has_capo(ctx: TickContext, job_id: str) -> bool:
+    return (
+        ctx.conn.execute(
+            "SELECT 1 FROM hits WHERE job_id = ? AND role = 'capo' "
+            "AND status IN ('queued', 'running')",
+            (job_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def take_answers(ctx: TickContext) -> list[dict[str, str]]:

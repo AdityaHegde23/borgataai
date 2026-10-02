@@ -1,10 +1,13 @@
 {% from "_icons.html" import icon %}
 {% set j = job %}
+{% macro chainlink(d) -%}
+<a class="chip-link st-{{ d.status }}" href="#" hx-get="/r/{{ racket.id }}/jobs/{{ d.id }}" hx-target="#job-body" hx-swap="innerHTML">#{{ d.seq }} {{ d.title[:40] }} <span class="muted">· {{ d.status | replace("_", " ") }}</span></a>
+{%- endmacro %}
 <div id="job-view" class="jobview"
      hx-get="/r/{{ racket.id }}/jobs/{{ j.id }}" hx-trigger="sse:ledger[!this.contains(document.activeElement)]" hx-swap="outerHTML">
   <div class="dhead">
     <div class="jv-title">
-      <strong>{{ j.title }}</strong>
+      <strong><span class="seq">#{{ j.seq }}</span> {{ j.title }}</strong>
       <div class="m">
         <span class="status s-{{ j.status }}">{{ j.status | replace("_", " ") }}</span>
         {% if j.status_at %}<span title="since {{ j.status_at | ts }} UTC">for {{ j.status_at | since }}</span>{% endif %}
@@ -44,6 +47,28 @@
     {% elif j.status == "ready" and history %}
     <div class="callout"><strong>{{ icon("check") }} Your answer is in</strong>
       <p>It's back in To do until the Consigliere picks it up on its next run (it may split it into smaller tasks first).</p></div>
+    {% endif %}
+
+    {% if waits and j.status in ("backlog", "ready") %}
+    <div class="callout"><strong>{{ icon("pause") }} Waiting</strong><p>This task {{ waits }}. It starts by itself once they're finished.</p></div>
+    {% endif %}
+    {% if deps or dependents or children or parent %}
+    <section><h4>Chain</h4>
+      <div class="chain">
+        {% if parent %}<div><span class="muted small">Part of</span> {{ chainlink(parent) }}</div>{% endif %}
+        {% if deps %}<div><span class="muted small">Waits on</span> {% for d in deps %}{{ chainlink(d) }}{% endfor %}</div>{% endif %}
+        {% if children %}<div><span class="muted small">Split into</span> {% for d in children %}{{ chainlink(d) }}{% endfor %}</div>{% endif %}
+        {% if dependents %}<div><span class="muted small">Then unlocks</span> {% for d in dependents %}{{ chainlink(d) }}{% endfor %}</div>{% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if link_options and j.status in ("backlog", "ready") %}
+    <form class="row link-form" hx-post="/r/{{ racket.id }}/jobs/{{ j.id }}/link" hx-target="#job-view" hx-swap="outerHTML">
+      <span class="muted small">Waits on</span>
+      <select name="depends_on" aria-label="Make this task wait for">{% for p in link_options %}<option value="{{ p.id }}">#{{ p.seq }} {{ p.title[:60] }}</option>{% endfor %}</select>
+      <button class="sm">Add</button>
+    </form>
     {% endif %}
 
     {% if j.description %}

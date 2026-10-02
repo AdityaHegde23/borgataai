@@ -10,6 +10,7 @@ from typing import Any
 
 from borgata.books import state
 from borgata.clock import now_iso
+from borgata.db import chains
 from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
 from borgata.db.hits import Hit
@@ -317,6 +318,15 @@ def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any
         f"AND title NOT LIKE '{ONBOARDING_LIKE}' ORDER BY priority, created_at",
         (racket_id,),
     ).fetchall()
+    # Capo hits waiting for a lane, or running: "queued for the local crew" / "running".
+    lanes = {
+        r[0]: ("queued" if r[1] == "queued" else "running") + f" · {r[2] or '?'} crew"
+        for r in conn.execute(
+            "SELECT job_id, status, crew FROM hits WHERE racket_id = ? AND role = 'capo' "
+            "AND status IN ('queued', 'running')",
+            (racket_id,),
+        )
+    }
     # Ready jobs whose latest sit-down Don answered: shown as "answered · next up".
     answered = {
         r[0]
@@ -334,6 +344,10 @@ def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any
         for j in jobs:
             j["local_review"] = bool(j.get("pr_url") and str(j["pr_url"]).startswith("local://"))
             j["answered"] = j["status"] == "ready" and j["id"] in answered
+            j["waits"] = (
+                chains.why_not_start(conn, j["id"]) if j["status"] in ("backlog", "ready") else None
+            )
+            j["lane"] = lanes.get(j["id"])
         columns.append({"key": key, "title": title, "jobs": jobs})
     return columns
 
@@ -509,6 +523,18 @@ def job_detail(conn: sqlite3.Connection, racket_id: str, job_id: str) -> dict[st
     ]
     return {
         "job": dict(job),
+        "deps": [dict(r) for r in chains.deps(conn, job_id)],
+        "dependents": [dict(r) for r in chains.dependents(conn, job_id)],
+        "children": [dict(r) for r in chains.children(conn, job_id)],
+        "parent": dict(p)
+        if job["parent_id"]
+        and (
+            p := conn.execute(
+                "SELECT id, seq, title, status FROM jobs WHERE id = ?", (job["parent_id"],)
+            ).fetchone()
+        )
+        else None,
+        "waits": chains.why_not_start(conn, job_id),
         "reason": reason,
         "open_sitdowns": [s for s in sitdowns if s["status"] == "open"],
         "history": [s for s in sitdowns if s["status"] == "answered"],
@@ -522,3 +548,15 @@ def job_detail(conn: sqlite3.Connection, racket_id: str, job_id: str) -> dict[st
 
 def _like_prefix(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def open_jobs_for_picker(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any]]:
+    """Unfinished tasks a new task can depend on, newest first."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, seq, title FROM jobs WHERE racket_id = ? AND status NOT IN "
+            f"('done', 'cancelled') AND title NOT LIKE '{ONBOARDING_LIKE}' ORDER BY seq DESC",
+            (racket_id,),
+        )
+    ]

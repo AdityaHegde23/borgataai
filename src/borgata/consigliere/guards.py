@@ -13,6 +13,7 @@ from typing import cast
 from borgata import omerta_watch
 from borgata.capo import crew_floor, escalation
 from borgata.consigliere.context import TickContext
+from borgata.db import chains
 from borgata.db import jobs as jobs_repo
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.models import CrewName, Job
@@ -38,6 +39,12 @@ def own_job(ctx: TickContext, job_id: str) -> Job:
     if job.status == "cancelled":
         raise GuardError(f"Don deleted job {job_id!r}: leave it alone and don't recreate it")
     return job
+
+
+def may_start(ctx: TickContext, job: Job) -> None:
+    """Chains, in code (D-043): a job waits for its dependencies and its open children."""
+    if (why := chains.why_not_start(ctx.conn, job.id)) is not None:
+        raise GuardError(f"#{job.seq} {why}")
 
 
 def can_create_job(ctx: TickContext) -> None:
