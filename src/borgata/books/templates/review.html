@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Review {{ job.title }}{% endblock %}
 {% block crumbs %}<a href="/">Home</a> / <a href="/r/{{ racket.id }}#board">{{ racket.name }}</a> / Review{% endblock %}
 {% block content %}
@@ -14,10 +15,19 @@
   </section>
   <section class="panel">
     <h2>Decision</h2>
+    {% if blockers %}
+    <div class="callout warn">
+      <strong>{{ icon("alert") }} Can't merge yet</strong>
+      {% for b in blockers %}<p class="small">{{ b }}</p>{% endfor %}
+      <p class="small muted">Fix it, then reload this page.</p>
+    </div>
+    <button class="primary" disabled title="See above">Merge into {{ review.base }}</button>
+    {% else %}
     <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/merge"
           onsubmit="return confirm('Merge into {{ review.base }}?')">
       <button class="primary">Merge into {{ review.base }}</button>
     </form>
+    {% endif %}
     <form method="post" action="/r/{{ racket.id }}/review/{{ job.id }}/send-back" class="stack" style="gap: 8px; margin-top: 14px">
       <textarea name="feedback" rows="4" required placeholder="What should change?"></textarea>
       <div class="row"><span class="spacer"></span><button>Send back</button></div>

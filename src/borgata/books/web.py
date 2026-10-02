@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -94,6 +95,31 @@ def web_url(value: str | None) -> str:
     return value if value and urlsplit(value).scheme in ("http", "https") else "#"
 
 
+def fmt_since(value: str | None, now: datetime | None = None) -> str:
+    """How long since an ISO-8601 UTC time, compact: '45s', '12m', '1h 5m', '2d 3h'."""
+    if not value:
+        return ""
+    try:
+        then = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    s = max(0, int(((now or datetime.now(UTC)) - then).total_seconds()))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    if s < 86400:
+        return f"{s // 3600}h {s % 3600 // 60}m"
+    return f"{s // 86400}d {s % 86400 // 3600}h"
+
+
+def _asset_version() -> str:
+    """Changes whenever a static file does, so browsers never run stale JS or CSS."""
+    static = Path(__file__).parent / "static"
+    stamp = max((p.stat().st_mtime_ns for p in static.glob("*") if p.is_file()), default=0)
+    return format(stamp, "x")[-10:]
+
+
 def fmt_md(value: str | None) -> Markup:
     """Agent-written text as markdown; raw HTML stays escaped (html=False)."""
     return Markup(_md.render(value or ""))
@@ -102,5 +128,12 @@ def fmt_md(value: str | None) -> Markup:
 _md = MarkdownIt("commonmark", {"html": False, "breaks": True})
 
 templates.env.filters.update(
-    ts=fmt_ts, duration=fmt_duration, usd=fmt_usd, bytes=fmt_bytes, web_url=web_url, md=fmt_md
+    ts=fmt_ts,
+    duration=fmt_duration,
+    usd=fmt_usd,
+    bytes=fmt_bytes,
+    web_url=web_url,
+    md=fmt_md,
+    since=fmt_since,
 )
+templates.env.globals["asset_v"] = _asset_version()

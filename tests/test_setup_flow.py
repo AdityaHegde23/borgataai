@@ -183,6 +183,8 @@ def test_merge_refuses_a_dirty_or_wrong_checkout(
         (local_url(repo, "agent/j-1", "main"),),
     )
     (repo / "a.txt").write_text("Don's own edit\n")
+    page = books.get("/r/r/review/j-1").text  # the page says so before Don clicks (D-041)
+    assert "merge yet" in page and "a.txt" in page and "disabled" in page
     res = books.post("/r/r/review/j-1/merge", headers=ORIGIN, follow_redirects=False)
-    assert res.status_code >= 400 and "uncommitted" in res.text
+    assert res.status_code >= 400 and "Uncommitted changes" in res.text
     assert (repo / "a.txt").read_text() == "Don's own edit\n"

@@ -225,3 +225,8 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 - **`drop_job`** (Consigliere): closes a job it created that is obsolete or replaced. Don's own jobs can't be dropped by an agent; for those it uses `mark_blocked` with the reason, which Don now sees on the task.
 **Why:** Don, beta on dvaraqa: tasks couldn't be opened; Activity showed nothing while work happened; an answered task "went back to To do"; a "Needs you" task had no question and no reason.
 **Undo:** `RUNNER_MODULES` in `engine/loop.py`, `consigliere/runner._racket_lock`, `books/templates/_job.html`, `queries.job_detail`, `actions.send_back_job`, `drop_job`.
+
+### D-041 · 2026-10-02 · Time in stage; merge readiness shown up front; cache-busted assets
+**Decision:** every card shows how long the task has been in its current stage ("in progress · 1h 5m"); `jobs.status_at` is kept by triggers (migration 011) so every writer is covered, and only the current stage is kept. The board also refreshes every minute so the times stay current. The local review page checks whether Merge can run (the base branch checked out, no uncommitted tracked changes) and, if not, says exactly why (with the files) and disables the button, instead of failing on click. Static CSS/JS URLs carry a version (`?v=`) so a browser never runs stale code after an update; cards also open the pop-up from their own `hx-on` handler.
+**Why:** Don: Merge "does nothing" (his checkout had an uncommitted deletion); tasks still didn't open (his browser kept the old JS); wanted time-in-stage on each task.
+**Undo:** migration 011's triggers, `review.blockers`, `asset_v` in `books/web.py`.

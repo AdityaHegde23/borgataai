@@ -388,3 +388,43 @@ def test_answered_task_says_so_on_the_board(books: Books) -> None:
     books.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (job_id,))
     assert "answered · next up" in books.get("/r/alpha/fragments/kanban").text
     assert "Your answer is in" in books.get(f"/r/alpha/jobs/{job_id}").text
+
+
+def test_cards_show_time_in_the_current_stage(books: Books) -> None:
+    books.post("/r/alpha/jobs", {"title": "Fix login"})
+    job_id = books.conn.execute("SELECT id FROM jobs").fetchone()[0]
+    books.conn.execute("UPDATE jobs SET priority = 2 WHERE id = ?", (job_id,))
+    first = books.conn.execute("SELECT status_at FROM jobs").fetchone()[0]
+    assert first  # set on insert, untouched by a non-status update
+    books.conn.execute("UPDATE jobs SET status_at = '2026-01-01T00:00:00.000Z'")
+    books.conn.execute("UPDATE jobs SET status = 'in_progress' WHERE id = ?", (job_id,))
+    moved = books.conn.execute("SELECT status_at FROM jobs").fetchone()[0]
+    assert moved > "2026-01-01T00:00:00.000Z"  # the trigger restamps on a status change
+    books.conn.execute(
+        "UPDATE jobs SET status_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-65 minutes')"
+    )
+    assert 'class="age"' in books.get("/r/alpha/fragments/kanban").text
+    assert "1h 5m" in books.get("/r/alpha/fragments/kanban").text
+
+
+def test_static_files_are_cache_busted(books: Books) -> None:
+    page = books.get("/r/alpha").text
+    assert "/static/books.js?v=" in page and "/static/books.css?v=" in page
+    assert (
+        "hx-on::after-request=\"borgataOpen('job-dialog')\""
+        in books.get("/r/alpha/fragments/kanban").text
+        or "Nothing to do" in books.get("/r/alpha/fragments/kanban").text
+    )
+
+
+def test_since_filter() -> None:
+    from datetime import UTC, datetime
+
+    from borgata.books.web import fmt_since
+
+    now = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
+    assert fmt_since("2026-10-02T11:59:30.000Z", now) == "30s"
+    assert fmt_since("2026-10-02T11:48:00.000Z", now) == "12m"
+    assert fmt_since("2026-10-02T10:55:00.000Z", now) == "1h 5m"
+    assert fmt_since("2026-09-30T09:00:00.000Z", now) == "2d 3h"
+    assert fmt_since(None, now) == "" and fmt_since("nope", now) == ""

@@ -52,15 +52,33 @@ def load(pr_url: str) -> Review:
     )
 
 
+def blockers(pr_url: str) -> list[str]:
+    """Why a merge can't run right now, in Don's words (empty: it can). Shown on the review
+    page before he clicks, so Merge never just fails."""
+    repo, _branch, base = parse_local_url(pr_url)
+    out: list[str] = []
+    current = _git(repo, "branch", "--show-current").stdout.strip()
+    if current != base:
+        out.append(
+            f"Your checkout is on {current or 'no branch'!r}, not {base!r}. "
+            f"Run: git -C '{repo}' checkout {base}"
+        )
+    dirty = _git(repo, "status", "--porcelain", "--untracked-files=no").stdout.splitlines()
+    if dirty:
+        files = ", ".join(line[3:] for line in dirty[:8]) + (" …" if len(dirty) > 8 else "")
+        out.append(
+            f"Uncommitted changes in your checkout ({files}). Commit or stash them first, "
+            "so the merge can't mix with your own work."
+        )
+    return out
+
+
 def merge(pr_url: str) -> str:
     """Merge the job branch into its base in Don's own checkout. Refuses unless the base is
     checked out and the working tree is clean, so Don's own work is never touched."""
     repo, branch, base = parse_local_url(pr_url)
-    current = _git(repo, "branch", "--show-current").stdout.strip()
-    if current != base:
-        raise BooksError(f"check out {base!r} in {repo} first (it's on {current or 'no branch'})")
-    if _git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip():
-        raise BooksError(f"{repo} has uncommitted changes; commit or stash them first")
+    if problems := blockers(pr_url):
+        raise BooksError(" ".join(problems))
     out = _git(repo, "merge", "--no-ff", "--no-edit", "-m", f"Merge {branch} (Borgata job)", branch)
     if out.returncode != 0:
         _git(repo, "merge", "--abort")
