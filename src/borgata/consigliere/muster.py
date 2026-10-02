@@ -193,12 +193,19 @@ def _has_capo(ctx: TickContext, job_id: str) -> bool:
 def take_answers(ctx: TickContext) -> list[dict[str, str]]:
     """Answers to questions asked without waiting (D-038), delivered once. A waiting
     sit-down's answer resumes its tick instead, so it never shows up here."""
+    # Any answered question not yet delivered (a waiting tick records its own answer as the
+    # same fact when it resumes, so nothing arrives twice).
     rows = ctx.conn.execute(
         "SELECT id, question, answer FROM sitdowns WHERE racket_id = ? AND status = 'answered' "
-        "AND thread_id = ? ORDER BY answered_at",
-        (ctx.racket.id, NO_WAIT_THREAD),
+        "ORDER BY answered_at",
+        (ctx.racket.id,),
     ).fetchall()
-    fresh = [dict(r) for r in rows if ctx.dossier.read_fact(f"sitdown:{r['id']}") is None]
+    waiting = (pending(ctx) or {}).get("sitdown")
+    fresh = [
+        dict(r)
+        for r in rows
+        if r["id"] != waiting and ctx.dossier.read_fact(f"sitdown:{r['id']}") is None
+    ]
     for a in fresh:
         if is_clean_safe(a["answer"] or ""):
             ctx.dossier.set_fact(f"sitdown:{a['id']}", {"answer": a["answer"]})

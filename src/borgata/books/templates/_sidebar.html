@@ -10,6 +10,7 @@
         {% if shell.sitdown_total %}<span class="pip alert" title="sit-downs">{{ shell.sitdown_total }}</span>{% endif %}
       </span></a>
     <a href="/hits"{% if path.startswith("/hits") %} class="on"{% endif %}>{{ icon("zap") }}<span class="name">Hits</span></a>
+    <a href="/settings"{% if path.startswith("/settings") %} class="on"{% endif %}>{{ icon("settings") }}<span class="name">Settings</span></a>
   </nav>
   <div class="nav-label">Rackets</div>
   <nav class="nav nav-rackets">

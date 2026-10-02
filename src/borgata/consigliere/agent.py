@@ -7,6 +7,7 @@ Consigliere runs on the local crew instead (DECISIONS D-011) — code, not the m
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from typing import Any
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
-from borgata import keys
+from borgata import agent_route, keys
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.tools import ALL
 from borgata.db import ledger
@@ -27,31 +28,32 @@ def anthropic_key() -> str | None:
     return keys.anthropic_key()
 
 
-def make_model(ctx: TickContext) -> BaseChatModel:
-    if ctx.racket.consigliere_crew == "claude":
-        key = anthropic_key()
-        if key:
-            from langchain_anthropic import ChatAnthropic
+def make_model(ctx: TickContext, route: agent_route.Route | None = None) -> BaseChatModel:
+    """The LangGraph model for a tick: the API (route 'api') or the local crew. Claude Code
+    ticks don't come here; the runner hands them to `borgata.agentcode` (D-049)."""
+    route = route or agent_route.for_consigliere(ctx.conn, ctx.settings, ctx.racket)
+    key = keys.get(route.key_account) if route.kind == "api" and route.key_account else None
+    if key:
+        from langchain_anthropic import ChatAnthropic
 
-            return ChatAnthropic(  # type: ignore[call-arg]
-                model_name=ctx.settings.crews.claude.api_model,
-                api_key=key,  # type: ignore[arg-type]
-                max_tokens_to_sample=4096,
-                timeout=180,
-                stop=None,
-            )
+        label_hit(ctx.conn, ctx.hit_id, "claude", ctx.settings.crews.claude.api_model)
+        return ChatAnthropic(  # type: ignore[call-arg]
+            model_name=ctx.settings.crews.claude.api_model,
+            api_key=key,  # type: ignore[arg-type]
+            max_tokens_to_sample=4096,
+            timeout=180,
+            stop=None,
+        )
+    if ctx.racket.consigliere_crew == "claude":
         ledger.write(
             ctx.conn,
             ctx.actor,
             "consigliere_crew_fallback",
             racket_id=ctx.racket.id,
-            detail={"reason": "no anthropic_api_key in Keychain; using the local crew"},
+            detail={"reason": route.reason},
         )
-        # Say what really runs: the hit row was made for the Claude crew (D-047).
-        ctx.conn.execute(
-            "UPDATE hits SET crew = 'local', model = ? WHERE id = ?",
-            (ctx.settings.crews.local.model, ctx.hit_id),
-        )
+    # Say what really runs: the hit row may have been made for the Claude crew (D-047).
+    label_hit(ctx.conn, ctx.hit_id, "local", ctx.settings.crews.local.model)
     from langchain_ollama import ChatOllama
 
     local = ctx.settings.crews.local
@@ -64,6 +66,11 @@ def make_model(ctx: TickContext) -> BaseChatModel:
         keep_alive="10m",
         client_kwargs={"timeout": 600},
     )
+
+
+def label_hit(conn: sqlite3.Connection, hit_id: str, crew: str, model: str) -> None:
+    """Record what really runs this tick (D-047, D-049)."""
+    conn.execute("UPDATE hits SET crew = ?, model = ? WHERE id = ?", (crew, model, hit_id))
 
 
 def bind(model: BaseChatModel) -> Runnable[Any, Any]:

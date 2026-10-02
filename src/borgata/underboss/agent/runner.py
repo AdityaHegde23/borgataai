@@ -15,7 +15,7 @@ from typing import Any
 import structlog
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from borgata import log
+from borgata import agent_route, agentcode, keys, log
 from borgata.agentshell import Budget
 from borgata.config import Settings, load_settings
 from borgata.db import hits as hits_repo
@@ -24,7 +24,7 @@ from borgata.db.connection import connect
 from borgata.db.tx import transaction
 from borgata.plugins.registry import Registry, get_registry
 from borgata.underboss.agent.context import UnderbossContext
-from borgata.underboss.agent.shell import build_graph
+from borgata.underboss.agent.shell import build_graph, make_spec
 
 logger = structlog.get_logger(__name__)
 STEPS = 20
@@ -32,12 +32,10 @@ TOKENS = 200_000
 SECONDS = 10 * 60
 
 
-def make_model(ctx: UnderbossContext) -> Any:
-    crew = ctx.settings.engine.underboss_crew
-    if crew == "claude":
-        from borgata.consigliere.agent import anthropic_key
-
-        key = anthropic_key()
+def make_model(ctx: UnderbossContext, route: agent_route.Route | None = None) -> Any:
+    route = route or agent_route.for_underboss(ctx.conn, ctx.settings)
+    if route.kind == "api" and route.key_account:
+        key = keys.get(route.key_account)
         if key:
             from langchain_anthropic import ChatAnthropic
 
@@ -85,10 +83,13 @@ def run_tick(
     fallback: bool = False,
 ) -> str:
     ctx = underboss_context(conn, settings, registry, hit_id, fallback=fallback)
+    route = agent_route.for_underboss(conn, settings) if model is None else None
+    if route is not None and route.kind == "claude_code" and not fallback:
+        return _run_on_claude_code(ctx)
     if model is None and not fallback:
         from borgata.underboss.agent.tools import ALL
 
-        model = make_model(ctx).bind_tools([t.schema() for t in ALL])
+        model = make_model(ctx, route).bind_tools([t.schema() for t in ALL])
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     saver = SqliteSaver(
         sqlite3.connect(settings.data_dir / "checkpoints.db", check_same_thread=False)
@@ -109,6 +110,39 @@ def run_tick(
         )
         ledger.write(conn, ctx.actor, "underboss_tick", detail={"hit": hit_id})
     return summary
+
+
+def _run_on_claude_code(ctx: UnderbossContext) -> str:
+    """One Underboss tick as a Claude Code session on Don's plan (D-049)."""
+    spec = make_spec(ctx)
+    ctx.conn.execute(
+        "UPDATE hits SET crew = 'claude', model = ? WHERE id = ?",
+        (agentcode.label(ctx.settings), ctx.hit_id),
+    )
+    result = agentcode.run(
+        ctx.settings,
+        role="underboss",
+        hit_id=ctx.hit_id,
+        system_prompt=spec.system_prompt(),
+        brief=spec.brief(),
+        timeout_s=SECONDS + 60,
+    )
+    if result.ok:
+        summary, mode = result.summary or "tick ended", "agent"
+    else:
+        spec.ledger("agent_model_error", {"error": str(result.detail.get("error"))[:300]})
+        summary, mode = f"fallback: {spec.fallback()}", "fallback"
+    spec.wrap_up({"end_summary": summary, "mode": mode})  # type: ignore[typeddict-item]
+    with transaction(ctx.conn):
+        hits_repo.finish(
+            ctx.conn,
+            ctx.hit_id,
+            status="succeeded",
+            exit_reason=f"finished: {summary[:280]}",
+            result={"steps": ctx.budget.used_steps, "fallback": mode == "fallback", "via": "code"},
+        )
+        ledger.write(ctx.conn, ctx.actor, "underboss_tick", detail={"hit": ctx.hit_id})
+    return summary[:300]
 
 
 def main(argv: list[str] | None = None) -> int:

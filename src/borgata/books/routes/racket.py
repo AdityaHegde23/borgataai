@@ -8,7 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
-from borgata import keys
+from borgata import agent_route, keys
 from borgata.books import actions, queries, raw, review, wiki
 from borgata.books.web import back, db, editor_link, render, settings_of
 from borgata.db import jobs as jobs_repo
@@ -59,6 +59,8 @@ def racket_page(
     real_pages = [p for p in pages if p not in ("index", "log")]
     with db(request) as conn:
         ctx["setup"] = queries.setup_checklist(conn, racket, len(real_raw), len(real_pages))
+        ctx["route"] = agent_route.for_consigliere(conn, settings, racket)
+        ctx["family_access"] = agent_route.family_access(conn)
     ctx.update(
         raw_files=raw_files,
         pages=pages,
@@ -69,6 +71,8 @@ def racket_page(
         upload_max_mb=settings.books.upload_max_mb,
         fronts=get_registry().names("fronts"),
         has_api_key=keys.has_anthropic_key(),
+        access=(racket.settings.get("claude") or {}).get("access") or "family",
+        racket_key_mask=keys.masked(keys.racket_account(racket.id)),
     )
     return render(request, "racket.html", ctx)
 
@@ -170,6 +174,9 @@ def set_flags(
     work_branch: Annotated[str, Form()] = "",
     wait_for_me: Checkbox = None,
     merge_setting: Annotated[str, Form()] = "",
+    claude_access: Annotated[str, Form()] = "",
+    api_key: Annotated[str, Form()] = "",
+    remove_key: Annotated[str | None, Form()] = None,
 ) -> Response:
     flags = actions.parse_flags(
         work_branch=work_branch,
@@ -189,6 +196,11 @@ def set_flags(
     )
     with db(request) as conn:
         changed = actions.set_flags(conn, racket_id, flags)
+        if claude_access:
+            changed += actions.set_claude_access(conn, racket_id, claude_access)
+    actions.save_api_key(keys.racket_account(racket_id), api_key, remove=remove_key is not None)
+    if api_key.strip() or remove_key is not None:
+        changed.append("api_key")
     note = "Settings saved" if changed else "Nothing changed"
     return back(f"/r/{racket_id}?ok={quote(note)}#settings")
 
