@@ -362,7 +362,7 @@ CREATE TABLE rackets (
   racket_path      TEXT NOT NULL,
   context_path     TEXT NOT NULL,
   rules_path       TEXT NOT NULL,
-  dossier_path     TEXT NOT NULL,                   -- <dossiers_root>/<id>/, outside the repo
+  dossier_path     TEXT NOT NULL,                   -- <racket>/.borgata/dossier/ (D-037)
   associates       TEXT NOT NULL DEFAULT '[]',      -- JSON array
   settings         TEXT NOT NULL DEFAULT '{}',      -- JSON: git, vetting, capo_tools, limits, old_jobs
   last_progress_at TEXT,
@@ -517,16 +517,20 @@ Stored in a **separate** file, `data/checkpoints.db`, via `SqliteSaver`, so grap
 
 Each racket has a dossier: the knowledge base its Consigliere keeps so that every Capo starts with expert knowledge of the racket (business context, domain, architecture, decisions, gotchas, and for R&D rackets the experiments so far) without loading everything into context. It follows Karpathy's *LLM wiki* pattern: raw sources are compiled once into a linked markdown wiki that grows with every job, instead of being searched and re-read from scratch each time.
 
-It lives **outside the racket repo**, at `<dossiers_root>/<racket_id>/` (default `data/dossiers/`), so business documents never land in a repo other people can see:
+It lives **in the racket's folder, under `.borgata/`** (D-037), like `.claude/` for Claude Code: everything Borgata knows about a racket moves, archives and is deleted with it, and no other racket's process ever has it open. `.borgata/.gitignore` keeps `dossier/` and `local/` out of git (it ignores itself too, so a client repo shows no change); delete its `dossier/` line to share the knowledge base through git. The family's own state (the Books' database, the Underboss's dossier, logs, hit folders) lives in `~/.borgata/`.
 
 ```
-<dossiers_root>/<racket_id>/
-├── raw/            Don's sources: business docs, specs, notes, papers. Read-only to every agent.
-└── wiki/           Kept by the Consigliere. Markdown, human-readable and human-editable.
-    ├── index.md    Catalog: one line per page. The only page loaded at every muster.
-    ├── log.md      Append-only: ingests, lint runs, decisions (parseable prefixes).
-    ├── context.md  What the racket is for: business context, users, goals, constraints.
-    └── …           One page per topic: modules, data flows, domain terms, decisions, gotchas, experiments.
+<racket>/.borgata/
+├── racket.yaml, rules.md, context.md   Optional config (§7.1): yours to commit or not.
+├── local/          Machine state, never committed: index.db (facts, search index, vectors,
+│                   old-jobs index) and checkpoints.db (the Consigliere's memory).
+└── dossier/
+    ├── raw/            Don's sources: business docs, specs, notes, papers. Read-only to every agent.
+    └── wiki/       Kept by the Consigliere. Markdown, human-readable and human-editable.
+        ├── index.md    Catalog: one line per page. The only page loaded at every muster.
+        ├── log.md      Append-only: ingests, lint runs, decisions (parseable prefixes).
+        ├── context.md  What the racket is for: business context, users, goals, constraints.
+        └── …           One page per topic: modules, data flows, domain terms, decisions, gotchas, experiments.
 ```
 
 Other raw sources are referenced, not copied: the racket repo (and its optional `context.md`/`rules.md`), git history, hit results and Capo `learnings`, sit-down answers, PR feedback, Underboss orders.
@@ -712,7 +716,7 @@ Don adds rackets; Borgata never picks up a folder on its own.
 1. **Add.** Don pastes a repo path on the Books' home page (or runs `borgata enlist <path>`) and presses enter.
 2. **Survey** (code). The path must be the root of a git repository. The Recruiter drafts the fields: `id` and `name` from the folder, `front` = `local` (nothing is pushed until Don picks the git host detected from `origin`, e.g. github.com → `github`, in Settings; D-035), `base_branch` from `origin/HEAD` (else the current branch), `trade` (`generic` unless the repo has a manifest or a registered trade recognises it). If the repo has a `.borgata/racket.yaml` (§7.1), that is the draft.
 3. **Confirm.** The Books show the draft as a form; Don fixes anything and confirms. Anything survey couldn't work out (e.g. an unknown git host) must be picked.
-4. **Enlist** (code). The Recruiter validates the fields, checks that the `trade` and `front` plugins exist and that the id and folder aren't already registered, registers the racket with `blessed = 0`, creates its dossier skeleton (§7.4), writes the ledger, and opens the racket page. Nothing is written into the racket repo.
+4. **Enlist** (code). The Recruiter validates the fields, checks that the `trade` and `front` plugins exist and that the id and folder aren't already registered, registers the racket with `blessed = 0`, creates its dossier skeleton under the racket's git-ignored `.borgata/` (§7.4), writes the ledger, and opens the racket page. No tracked file in the racket repo changes.
 5. **Brief the family.** On the racket page Don sets flags and drops business docs into the dossier's `raw/`.
 6. **Bless.** When Don blesses the racket, the Consigliere's first job is **onboarding**: survey the repo and `raw/`, build the first wiki pages (`context.md`, architecture, domain terms, open questions), and call a sit-down for anything it can't work out. Normal jobs follow.
 
@@ -1068,7 +1072,7 @@ Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,b
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.
 - [ ] Which front (git host) each racket uses.
-- [ ] Where `dossiers_root` should live and how it's backed up (default `data/dossiers/`, local and gitignored; could be its own private repo). It may hold business documents.
+- [ ] How a racket's `.borgata/` is backed up (D-037: it lives in the racket folder, git-ignored; `git clean -x` would delete it). It may hold business documents.
 - [ ] Which converter turns raw PDFs/docx into text for ingest (e.g. `markitdown` or `pandoc`), and page-size and lint thresholds.
 - [ ] Whether existing external alerting daemons stay separate (default: yes) or feed into Borgata as read-only sources.
 - [ ] Later: whether to expose the Consigliere as a Paperclip adapter instead of running our own Books.
@@ -1102,7 +1106,7 @@ Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,b
 | Turf | A Capo's git worktree |
 | Kick-up | A report from a Consigliere to the Underboss · table `kickups` |
 | Sit-down | A HITL request waiting for Don · table `sitdowns` |
-| Dossier | A racket's knowledge base: `raw/` sources + a linked markdown wiki, outside the repo · `<dossiers_root>/<id>/` + table `dossier` |
+| Dossier | A racket's knowledge base: `raw/` sources + a linked markdown wiki · `<racket>/.borgata/dossier/` + its own `.borgata/local/index.db` |
 | Whisper | A wake-up event · table `whispers` |
 | Ledger | Append-only audit log · table `ledger` |
 | The Wire | Notifier; a wire is a sent notification · table `wires` |

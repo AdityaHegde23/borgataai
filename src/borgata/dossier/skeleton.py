@@ -1,6 +1,6 @@
 """Dossier folders on disk (docs/PROJECT.md §7.4).
 
-Each racket gets `<dossiers_root>/<racket_id>/`, and the Underboss gets `underboss/`:
+A racket's dossier is `<racket>/.borgata/dossier/`; the Underboss's is `<dossiers_root>/underboss/`:
 
     raw/          sources Don drops in (business docs, specs); agents never edit them
     wiki/         pages the Consigliere keeps; index.md is the catalog, log.md is append-only

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from borgata.db import rackets as rackets_repo
+from borgata.dossier import store
 from borgata.models import Racket
 from borgata.old_jobs import lexical
 from borgata.old_jobs.index import OldJobsError, index_racket, parse_log
@@ -66,7 +67,7 @@ def make_shop(
     **manifest: Any,
 ) -> Shop:
     repo = make_repo(racket_id, manifest={**MINIMAL, "id": racket_id, **manifest})
-    enlist(db, survey(repo), get_registry(), tmp_path / "dossiers")
+    enlist(db, survey(repo), get_registry())
     return Shop(db, repo, racket_id)
 
 
@@ -352,6 +353,7 @@ def test_scores_use_only_the_rackets_own_statistics(
     for i in range(5):
         b.commit(f"b{i}", f"feat: billing export {i}", {f"billing/export{i}.py": "b"})
     index_racket(db, b.racket)
+    store.bind_racket(db, a.racket)  # D-037: each racket has its own index
     assert lexical.search(db, "racket-a", "billing export") == before
 
 

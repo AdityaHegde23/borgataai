@@ -8,6 +8,8 @@ from borgata.dossier.facts import read_fact, read_facts, set_fact
 from borgata.dossier.namespace import DossierError
 from tests.dossier_helpers import NS, ledger_actions, no_secrets
 
+pytestmark = pytest.mark.usefixtures("dossier_store")
+
 
 def _set(db: sqlite3.Connection, key: str, value: object, namespace: str = NS) -> None:
     set_fact(db, namespace, key, value, scanner=no_secrets, actor="consigliere:demo")

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
 
 from borgata.books import actions, folders, queries
-from borgata.books.web import back, db, render, settings_of
+from borgata.books.web import back, db, render
 from borgata.plugins.registry import get_registry
 from borgata.recruiter import Draft, EnlistError, enlist, survey
 
@@ -93,15 +93,12 @@ def enlist_racket(
         "notes": [],
         "from_manifest": False,
     }
-    settings = settings_of(request)
     try:
         draft = survey(Path(racket_path))
         form["from_manifest"] = draft.from_manifest
         _apply_form(draft, form)
         with db(request) as conn:
-            racket = enlist(
-                conn, draft, get_registry(), settings.dossiers_root, init_git=bool(init_git)
-            )
+            racket = enlist(conn, draft, get_registry(), init_git=bool(init_git))
             if start_now:
                 actions.start_racket(conn, racket.id)
     except EnlistError as exc:

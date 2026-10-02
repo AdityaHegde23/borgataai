@@ -32,4 +32,4 @@ def test_env_overrides_toml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 def test_repo_config_loads() -> None:
     s = load_settings()
     assert s.migrations_dir.is_dir()
-    assert s.data_dir.name == "data"
+    assert s.data_dir == Path("~/.borgata").expanduser()  # nothing runtime in the repo

@@ -20,7 +20,7 @@ All phases (0–8, `docs/PROJECT.md` §17) are built and in review as stacked PR
 - Each crew plugin builds its hit's environment explicitly from an allowlist; local-crew `ANTHROPIC_*` variables must never leak into Claude-crew hits.
 - No secrets in code, config, manifests, dossiers, contracts, kick-ups or logs. Use the macOS Keychain via `keyring`. Omertà (secret scan) runs on every diff.
 - Enlisted rackets are always registered with `blessed = 0`; a racket's own manifest can't bless it.
-- Borgata never writes into a racket repo except through a Capo's job branch. Dossiers live outside racket repos (`dossiers_root`); `raw/` is read-only to every agent, and only that racket's Consigliere writes its wiki.
+- Code changes reach a racket repo only through a Capo's job branch. Borgata's own per-racket state lives in the racket's `.borgata/` (D-037): `dossier/` (raw/ + wiki/) and `local/` (index.db, checkpoints.db), both git-ignored by `.borgata/.gitignore` and never part of a Capo diff (`.borgata/` is always out of vetting scope). `raw/` is read-only to every agent, and only that racket's Consigliere writes its wiki. Family state lives in `~/.borgata/`; nothing runtime lives in this repo.
 
 ## Modularity
 

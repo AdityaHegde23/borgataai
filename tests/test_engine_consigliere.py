@@ -82,7 +82,6 @@ def test_one_tick_per_racket_and_agent_lanes(family: Family, make_repo: MakeRepo
         family.db,
         pushing(survey(make_repo("other"))),
         fake_registry(),
-        family.settings.dossiers_root,
     )
     rackets_repo.set_blessed(family.db, other.id, True)
     spawns = Spawns()

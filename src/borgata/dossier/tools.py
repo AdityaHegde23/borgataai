@@ -23,13 +23,13 @@ from borgata.dossier import index as _index
 from borgata.dossier import lint as _lint
 from borgata.dossier import raw as _raw
 from borgata.dossier import search as _search
+from borgata.dossier import store as _store
 from borgata.dossier import write as _write
 from borgata.dossier.lint import Finding
 from borgata.dossier.namespace import (
     DossierError,
     Scanner,
     check_namespace,
-    folder_name,
     racket_id_of,
 )
 from borgata.dossier.pages import is_page_name
@@ -54,8 +54,6 @@ class DossierTools:
         embedder: Embedder | None = None,
     ) -> None:
         check_namespace(namespace)
-        if dossier_dir.name != folder_name(namespace):
-            raise DossierError(f"dossier {dossier_dir} does not belong to {namespace!r}")
         self._conn = conn
         self._namespace = namespace
         self._dir = dossier_dir
@@ -64,6 +62,12 @@ class DossierTools:
         self._actor = actor
         self._settings = settings or DossierSettings()
         self._embedder = embedder  # None: lexical only; else hybrid search and page vectors
+        self._store()  # refuses a dossier folder whose index belongs to another namespace
+
+    def _store(self) -> sqlite3.Connection:
+        """The connection, with this dossier's own index.db bound as its store."""
+        _store.bind(self._conn, self._dir, self._namespace)
+        return self._conn
 
     @property
     def namespace(self) -> str:
@@ -79,7 +83,7 @@ class DossierTools:
     def search(self, query: str, limit: int | None = None) -> list[SearchHit]:
         """`search_dossier(query)`: BM25 (or hybrid, with an embedder) ranked pages."""
         return _search.search(
-            self._conn,
+            self._store(),
             self._namespace,
             query,
             limit or self._settings.search_limit,
@@ -92,7 +96,7 @@ class DossierTools:
 
     def neighbors(self, page: str) -> Neighbors:
         """`page_neighbors(page)`: links, backlinks and broken links."""
-        return _search.neighbors(self._conn, self._namespace, page)
+        return _search.neighbors(self._store(), self._namespace, page)
 
     def list_raw(self) -> list[RawFile]:
         """Don's raw sources in this dossier."""
@@ -103,10 +107,10 @@ class DossierTools:
         return _raw.read_raw(self._dir, file, start_line, max_lines or self._settings.raw_max_lines)
 
     def read_fact(self, key: str) -> Any | None:
-        return _facts.read_fact(self._conn, self._namespace, key)
+        return _facts.read_fact(self._store(), self._namespace, key)
 
     def read_facts(self) -> dict[str, Any]:
-        return _facts.read_facts(self._conn, self._namespace)
+        return _facts.read_facts(self._store(), self._namespace)
 
     # -- write -----------------------------------------------------------------------------
 
@@ -126,7 +130,7 @@ class DossierTools:
             "dossier_write_refused",
             detail,
             lambda: _write.write_page(
-                self._conn,
+                self._store(),
                 self._namespace,
                 self._wiki,
                 page,
@@ -147,7 +151,7 @@ class DossierTools:
             "dossier_fact_refused",
             {"key": key if _facts.is_key(key) else None},
             lambda: _facts.set_fact(
-                self._conn, self._namespace, key, value, scanner=self._scanner, actor=self._actor
+                self._store(), self._namespace, key, value, scanner=self._scanner, actor=self._actor
             ),
         )
 
@@ -156,7 +160,7 @@ class DossierTools:
     def lint(self) -> list[Finding]:
         """Run the code-only checks; findings are stored for the Books and ledgered."""
         return _lint.lint(
-            self._conn,
+            self._store(),
             self._namespace,
             self._dir,
             actor=self._actor,
@@ -166,13 +170,13 @@ class DossierTools:
     def sync(self) -> list[str]:
         """Pick up hand edits (Don's) in the derived index; call at muster."""
         return _index.sync(
-            self._conn, self._namespace, self._wiki, actor=self._actor, embedder=self._embedder
+            self._store(), self._namespace, self._wiki, actor=self._actor, embedder=self._embedder
         )
 
     def rebuild(self) -> int:
         """Recreate this namespace's derived index from the files."""
         return _index.rebuild(
-            self._conn, self._namespace, self._wiki, actor=self._actor, embedder=self._embedder
+            self._store(), self._namespace, self._wiki, actor=self._actor, embedder=self._embedder
         )
 
     def _guarded[T](self, refused: str, detail: dict[str, Any], call: Callable[[], T]) -> T:

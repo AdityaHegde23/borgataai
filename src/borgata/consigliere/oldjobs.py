@@ -8,6 +8,7 @@ from __future__ import annotations
 import structlog
 
 from borgata.consigliere.context import TickContext
+from borgata.dossier import store
 from borgata.old_jobs.index import OldJobsError, index_racket
 from borgata.old_jobs.search import OldJob, format_for_contract, search_old_jobs
 from borgata.old_jobs.semantic import Embedder, OllamaEmbedder
@@ -21,6 +22,7 @@ def embedder(ctx: TickContext) -> Embedder | None:
 
 
 def search(ctx: TickContext, query: str, *, embedder: Embedder | None = None) -> list[OldJob]:
+    store.bind_racket(ctx.conn, ctx.racket)
     return search_old_jobs(ctx.conn, ctx.racket.id, query, k=3, embedder=embedder)
 
 

@@ -119,7 +119,7 @@ def enlist_cmd(
         raise typer.Exit(code=1)
     with _db(settings) as conn:
         try:
-            racket = enlist(conn, draft, registry, settings.dossiers_root, init_git=init_git)
+            racket = enlist(conn, draft, registry, init_git=init_git)
         except EnlistError as exc:
             raise _fail("cannot enlist: " + "; ".join(exc.problems)) from exc
     typer.echo(f"enlisted {racket.id} (unblessed)")

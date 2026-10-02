@@ -2,9 +2,10 @@
 # Environment overrides: BORGATA_<FIELD>, e.g. BORGATA_DATA_DIR.
 # Relative paths resolve against the Borgata home (this repo, or BORGATA_HOME).
 
-data_dir = "data"                  # borgata.db, checkpoints.db, logs/
-dossiers_root = "data/dossiers"    # per-racket raw/ + wiki/ and underboss/; may hold business
-                                   # docs, so keep it local (or in a private repo of its own)
+# The family's own state lives in ~/.borgata (like ~/.claude); each racket's knowledge lives
+# in the racket's folder, under .borgata/ (D-037). Nothing runtime stays in this repo.
+data_dir = "~/.borgata"            # borgata.db, checkpoints.db (Underboss), logs/, hits/, run/
+dossiers_root = "~/.borgata/dossiers"  # the Underboss's own dossier (underboss/)
 migrations_dir = "migrations"
 turf_root = "~/.borgata/turf"      # Capo worktrees; must be outside every git repo
 claude_bin = "claude"

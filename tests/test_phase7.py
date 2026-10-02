@@ -107,7 +107,7 @@ def test_contracts_include_relevant_past_work(family: Family, make_repo: MakeRep
 def test_old_jobs_search_stays_in_its_racket(family: Family, make_repo: MakeRepo) -> None:
     other_repo = make_repo("other")
     _commit(other_repo, "zebra.py", "x = 1\n", "feat: zebra stripes")
-    other = enlist(family.db, survey(other_repo), REG, family.settings.dossiers_root)
+    other = enlist(family.db, survey(other_repo), REG)
     rackets_repo.set_blessed(family.db, other.id, True)
     _commit(family.repo, "tea.py", "x = 1\n", "feat: tea kettle")
     _tick(family, Script(call("end_tick", summary="index")), racket_id=other.id)  # indexes other

@@ -22,7 +22,8 @@ from pydantic import ValidationError
 from borgata.db import ledger
 from borgata.db import rackets as rackets_repo
 from borgata.db.tx import transaction
-from borgata.dossier import create_skeleton, dossier_dir
+from borgata.dossier import create_skeleton
+from borgata.dossier.store import hide_from_git, racket_dir
 from borgata.manifest import (
     MANIFEST_RELPATH,
     Manifest,
@@ -130,7 +131,6 @@ def enlist(
     conn: sqlite3.Connection,
     draft: Draft,
     registry: Registry,
-    dossiers_root: Path,
     *,
     actor: str = "don",
     init_git: bool = False,
@@ -153,7 +153,7 @@ def enlist(
     if problems:
         raise EnlistError(problems)
 
-    dossier = dossier_dir(dossiers_root, m.id)
+    dossier = racket_dir(draft.racket_path)  # its knowledge lives in the racket (D-037)
     if draft.needs_git:
         _check_free(conn, m.id, draft.racket_path)  # before touching the folder
         _init_repo(draft.racket_path, m.git.base_branch)
@@ -174,6 +174,7 @@ def enlist(
             },
         )
         create_skeleton(dossier, created_by=ACTOR)
+        hide_from_git(dossier)
     racket = rackets_repo.get(conn, m.id)
     assert racket is not None
     return racket

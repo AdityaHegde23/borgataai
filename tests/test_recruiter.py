@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from tests.conftest import MINIMAL, MakeRepo
 
 
 def _enlist(db: sqlite3.Connection, tmp_path: Path, draft: Draft):  # noqa: ANN202
-    return enlist(db, draft, get_registry(), tmp_path / "dossiers")
+    return enlist(db, draft, get_registry())
 
 
 def _ledger(db: sqlite3.Connection, action: str) -> list[sqlite3.Row]:
@@ -76,10 +77,15 @@ def test_enlisted_racket_is_unblessed_with_a_dossier(
     racket = _enlist(db, tmp_path, survey(repo))
     assert racket.id == "demo" and racket.blessed is False and racket.status == "active"
     assert racket.racket_path == repo.resolve()
-    assert racket.dossier_path == (tmp_path / "dossiers" / "demo").resolve()
+    assert racket.dossier_path == repo.resolve() / ".borgata" / "dossier"  # D-037
     for rel in ("raw/README.md", "wiki/index.md", "wiki/log.md"):
         assert (racket.dossier_path / rel).is_file()
-    assert not (repo / ".borgata" / "dossier").exists()  # nothing written into the racket
+    ignore = (repo / ".borgata" / ".gitignore").read_text()
+    assert "dossier/" in ignore and "local/" in ignore
+    out = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain", "-uall"], capture_output=True, text=True
+    )
+    assert "dossier" not in out.stdout and ".gitignore" not in out.stdout  # git can't see it
     [row] = _ledger(db, "racket_enlisted")
     assert (row["actor"], row["racket_id"]) == ("don", "demo")
     assert '"blessed_in_manifest_ignored": true' in row["detail"]

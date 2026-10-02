@@ -180,7 +180,7 @@ def family(
     git = ["git", "-C", str(repo), "-c", "user.name=don", "-c", "user.email=don@example.com"]
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
-    racket = enlist(db, pushing(survey(repo)), get_registry(), settings.dossiers_root)
+    racket = enlist(db, pushing(survey(repo)), get_registry())
     # A local bare repo stands in for the host, so fresh-base fetches (D-026) stay offline.
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
@@ -196,3 +196,12 @@ def pushing(draft: Draft) -> Draft:
     if draft.detected_front:
         draft.fields["front"] = draft.detected_front
     return draft
+
+
+@pytest.fixture
+def dossier_store(db: sqlite3.Connection, tmp_path: Path) -> sqlite3.Connection:
+    """Bind a dossier store to `db`, for tests of the low-level dossier functions (D-037)."""
+    from borgata.dossier import store
+
+    store.bind(db, tmp_path / "store", "racket:demo")
+    return db
