@@ -10,8 +10,10 @@ import json
 
 from borgata.consigliere import oldjobs
 from borgata.consigliere.context import TickContext
+from borgata.consigliere.guards import is_clean_safe
 from borgata.db import family
 from borgata.db import jobs as jobs_repo
+from borgata.db.sitdowns import NO_WAIT_THREAD
 from borgata.db.tx import transaction
 
 INDEX_CAP = 3000
@@ -28,6 +30,10 @@ def brief(ctx: TickContext) -> str:
         f"Budget this tick: {ctx.budget.steps} tool calls.",
         "",
     ]
+    answers = take_answers(ctx)
+    if answers:
+        lines += ["Don answered your questions (update the wiki and jobs to match):"]
+        lines += [f"- {a['question'][:300]}\n  Don: {a['answer']}" for a in answers] + [""]
     orders = take_orders(ctx)
     if orders:
         lines += ["Orders from the Underboss (follow them within your rules):"]
@@ -68,6 +74,24 @@ def brief(ctx: TickContext) -> str:
         index.read_text()[:INDEX_CAP] if index.is_file() else "(empty)",
     ]
     return "\n".join(lines)
+
+
+def take_answers(ctx: TickContext) -> list[dict[str, str]]:
+    """Answers to questions asked without waiting (D-038), delivered once. A waiting
+    sit-down's answer resumes its tick instead, so it never shows up here."""
+    rows = ctx.conn.execute(
+        "SELECT id, question, answer FROM sitdowns WHERE racket_id = ? AND status = 'answered' "
+        "AND thread_id = ? ORDER BY answered_at",
+        (ctx.racket.id, NO_WAIT_THREAD),
+    ).fetchall()
+    fresh = [dict(r) for r in rows if ctx.dossier.read_fact(f"sitdown:{r['id']}") is None]
+    for a in fresh:
+        if is_clean_safe(a["answer"] or ""):
+            ctx.dossier.set_fact(f"sitdown:{a['id']}", {"answer": a["answer"]})
+        else:  # never quote a secret back; mark it seen all the same
+            ctx.dossier.set_fact(f"sitdown:{a['id']}", {"answer": "(withheld: failed Omertà)"})
+            a["answer"] = "(withheld: it looked like a secret)"
+    return fresh
 
 
 def take_orders(ctx: TickContext) -> list[dict[str, str]]:

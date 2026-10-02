@@ -40,6 +40,10 @@ class Sitdown:
         )
 
 
+# thread_id for a question asked without pausing the tick (D-038): no graph waits on it.
+NO_WAIT_THREAD = "-"
+
+
 def create(
     conn: sqlite3.Connection,
     *,

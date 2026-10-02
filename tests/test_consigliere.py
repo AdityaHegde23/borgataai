@@ -331,3 +331,63 @@ def test_model_down_falls_back(family: Family) -> None:
         ).fetchone()[0]
         == 1
     )
+
+
+# ------------------------------------------------------------------ D-038
+
+
+def _onboarding(family: Family) -> str:
+    from borgata.recruiter import onboarding_job
+
+    with transaction(family.db):
+        job_id = onboarding_job(family.db, "demo")
+    assert job_id
+    return job_id
+
+
+def test_onboarding_questions_never_block_the_racket(family: Family) -> None:
+    job_id = _onboarding(family)
+    model = Script(
+        call("call_sitdown", question="1. Are prices in EUR?", job_id=job_id),
+        call("end_tick", summary="wiki built"),
+    )
+    out = tick(family, model)
+    assert out.status == "finished"  # not waiting on Don
+    assert "carry on" in tool_results(model)[0]
+    assert job_status(family, job_id) == "ready"  # untouched by the question
+    [sd] = sitdowns_repo.open_for_racket(family.db, "demo")
+    # Don answers later; the next muster delivers it once.
+    family.db.execute("UPDATE sitdowns SET status='answered', answer='EUR' WHERE id=?", (sd.id,))
+    first = Script(call("end_tick", summary="noted"))
+    tick(family, first)
+    assert "Don: EUR" in str(first.seen[0][1].content)
+    again = Script(call("end_tick", summary="s"))
+    tick(family, again)
+    assert "Don: EUR" not in str(again.seen[0][1].content)
+
+
+def test_deleted_job_is_off_limits(family: Family) -> None:
+    from borgata.books import actions
+
+    job = family.job()
+    actions.delete_job(family.db, "demo", job.id)
+    model = Script(
+        call("send_capo", job_id=job.id, contract="do it"), call("end_tick", summary="s")
+    )
+    tick(family, model)
+    assert "Don deleted" in tool_results(model)[0]
+    jobs_repo.set_status(family.db, job.id, "ready")  # nothing revives it (migration 010)
+    assert job_status(family, job.id) == "cancelled"
+
+
+def test_deleting_a_job_resumes_a_tick_waiting_on_its_sitdown(family: Family) -> None:
+    from borgata.books import actions
+
+    job = family.job()
+    tick(family, Script(call("call_sitdown", question="Which table?", job_id=job.id)))
+    assert job_status(family, job.id) == "sitdown"
+    actions.delete_job(family.db, "demo", job.id)
+    resumed = Script(call("end_tick", summary="dropped"))
+    assert tick(family, resumed).status == "finished"
+    assert "Don deleted this task" in tool_results(resumed)[0]
+    assert job_status(family, job.id) == "cancelled"

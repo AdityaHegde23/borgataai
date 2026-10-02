@@ -1,12 +1,27 @@
-<div id="kanban" class="kanban"
-     hx-get="/r/{{ racket.id }}/fragments/kanban" hx-trigger="sse:ledger" hx-swap="outerHTML">
+<div id="kanban-wrap" hx-get="/r/{{ racket.id }}/fragments/kanban" hx-trigger="sse:ledger" hx-swap="outerHTML">
+{% if onboarding and onboarding.status not in ("done", "in_review") %}
+<div class="learning{% if onboarding.status == 'sitdown' %} asks{% endif %}">
+  <div class="orb sm{% if onboarding.status != 'sitdown' %} thinking{% endif %}" aria-hidden="true"></div>
+  {% if onboarding.status == "sitdown" %}
+    <div><strong>Learning this racket — one question for you.</strong>
+      <span class="muted small">The rest of the knowledge base is built. <a href="#sitdowns">Answer it in Sit-downs</a>.</span></div>
+  {% else %}
+    <div><strong>Learning this racket…</strong>
+      <span class="muted small">The Consigliere is reading the code and your documents and building the knowledge base. You can add tasks now; they start once it's done.</span></div>
+  {% endif %}
+</div>
+{% endif %}
+<div id="kanban" class="kanban">
   {% for col in board %}
   <div class="kcol" data-col="{{ col.key }}">
     <h3>{{ col.title }} <span class="count">{{ col.jobs | length }}</span><span class="spacer"></span>
       {% if col.key == "todo" %}<button class="ghost sm" type="button" onclick="borgataOpen('new-task')" aria-label="New task">+</button>{% endif %}</h3>
     {% for j in col.jobs %}
     <div class="kcard{% if j.critical %} critical{% endif %}">
-      <div class="t">{{ j.title }}</div>
+      <div class="t">{{ j.title }}
+        <button class="ghost sm del" type="button" aria-label="Delete task" title="Delete task"
+          hx-post="/r/{{ racket.id }}/jobs/{{ j.id }}/delete" hx-target="#kanban-wrap" hx-swap="outerHTML"
+          hx-confirm="Delete “{{ j.title }}”?{% if j.status in ('in_progress', 'vetting') %} Its running hit is stopped.{% endif %}{% if j.pr_url and not j.local_review %} The open PR stays — close it on the git host if you want.{% endif %}">×</button></div>
       {% if j.description %}<div class="muted small" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{{ j.description }}</div>{% endif %}
       <div class="m">
         <span class="status s-{{ j.status }}">{{ j.status | replace("_", " ") }}</span>
@@ -24,4 +39,5 @@
     {% endfor %}
   </div>
   {% endfor %}
+</div>
 </div>

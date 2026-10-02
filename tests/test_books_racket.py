@@ -286,3 +286,41 @@ def test_dons_bank_close_sticks(books: Books) -> None:
     assert detail["by"] == "don"
     books.post("/family/bank", {"state": "open"})
     assert books.conn.execute("SELECT 1 FROM family WHERE key = 'bank_detail'").fetchone() is None
+
+
+def test_delete_task_from_the_board(books: Books) -> None:
+    books.post("/r/alpha/jobs", {"title": "Fix login", "priority": "3"})
+    job_id = books.conn.execute("SELECT id FROM jobs").fetchone()[0]
+    add_sitdown(books.conn, "s-1", "alpha", job_id=job_id)
+    hit = "h-del1"
+    add_hit(books.conn, hit, "alpha", "running", job_id=job_id)
+    res = books.post(f"/r/alpha/jobs/{job_id}/delete", {})
+    assert res.status_code == 303 and "Task%20deleted" in res.headers["location"]
+    row = books.conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    assert row[0] == "cancelled"
+    assert books.conn.execute("SELECT status FROM sitdowns").fetchone()[0] == "cancelled"
+    [kill] = books.whispers("kill_hit")
+    assert json.loads(kill["payload"])["hit"] == hit
+    assert "Fix login" not in books.get("/r/alpha/fragments/kanban").text
+    assert books.post(f"/r/alpha/jobs/{job_id}/delete", {}).status_code == 303  # idempotent
+    assert books.post("/r/alpha/jobs/j-nope/delete", {}).status_code == 404
+
+
+def test_sitdown_shows_earlier_answers_on_the_same_task(books: Books) -> None:
+    books.post("/r/alpha/jobs", {"title": "Fix login", "priority": "3"})
+    job_id = books.conn.execute("SELECT id FROM jobs").fetchone()[0]
+    add_sitdown(books.conn, "s-1", "alpha", job_id=job_id, question="Which provider?")
+    books.conn.execute(
+        "UPDATE sitdowns SET status='answered', answer='Okta', answered_at=created_at, "
+        "created_at='2026-01-01T00:00:00.000Z' WHERE id='s-1'"
+    )
+    add_sitdown(books.conn, "s-2", "alpha", job_id=job_id, question="SSO or passwords too?")
+    page = books.get("/r/alpha").text
+    assert "Earlier on this task (1)" in page and "Which provider?" in page and "Okta" in page
+    assert "Task: <strong>Fix login</strong>" in page
+
+
+def test_onboarding_runs_off_the_board(books: Books) -> None:
+    books.post("/r/alpha/flags", FLAGS)  # blessing creates the onboarding job
+    kanban = books.get("/r/alpha/fragments/kanban").text
+    assert "Onboarding:" not in kanban and "Learning this racket" in kanban

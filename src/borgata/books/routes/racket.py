@@ -29,6 +29,7 @@ def _live(request: Request, racket_id: str, page: int) -> dict[str, Any]:
             "meta": queries.racket_meta(conn, racket_id),
             "jobs": jobs_repo.list_for_racket(conn, racket_id),
             "board": queries.racket_board(conn, racket_id),
+            "onboarding": queries.onboarding(conn, racket_id),
             "hits": queries.recent_hits(conn, racket_id),
             "sitdown_count": len(queries.open_sitdowns(conn, racket_id)),
             "ticks": ticks,
@@ -129,7 +130,10 @@ def kanban_fragment(request: Request, racket_id: str) -> Response:
     with db(request) as conn:
         racket = actions.get_racket(conn, racket_id)
         board = queries.racket_board(conn, racket_id)
-    return render(request, "_kanban.html", {"racket": racket, "board": board})
+        onboarding = queries.onboarding(conn, racket_id)
+    return render(
+        request, "_kanban.html", {"racket": racket, "board": board, "onboarding": onboarding}
+    )
 
 
 @router.get("/fragments/live", response_class=HTMLResponse)
@@ -171,6 +175,15 @@ def set_flags(
         changed = actions.set_flags(conn, racket_id, flags)
     note = "Settings saved" if changed else "Nothing changed"
     return back(f"/r/{racket_id}?ok={quote(note)}#settings")
+
+
+@router.post("/jobs/{job_id}/delete")
+def delete_job(request: Request, racket_id: str, job_id: str) -> Response:
+    with db(request) as conn:
+        actions.delete_job(conn, racket_id, job_id)
+    if request.headers.get("HX-Request"):
+        return kanban_fragment(request, racket_id)
+    return back(f"/r/{racket_id}?ok={quote('Task deleted')}#board")
 
 
 @router.post("/pause")
