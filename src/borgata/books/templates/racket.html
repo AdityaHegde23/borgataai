@@ -169,6 +169,15 @@
           {% for f in fronts %}<option value="{{ f }}"{% if f == racket.front %} selected{% endif %}>{{ "local — keep it on this machine" if f == "local" else f ~ " — push & open PRs" }}</option>{% endfor %}
         </select></div>
       </div>
+      {% set gitcfg = racket.settings.get("git") or {} %}
+      <div class="setting">
+        <div class="what"><strong>Work branch</strong><p>Where task work goes: every task starts from it and merges into it. Leave empty to use the base branch (<span class="mono">{{ gitcfg.get("base_branch") or "main" }}</span>). Created from the base branch if it doesn't exist yet.</p></div>
+        <div class="how"><input name="work_branch" value="{{ gitcfg.get('work_branch') or '' }}" placeholder="{{ gitcfg.get('base_branch') or 'main' }}" aria-label="Work branch" spellcheck="false"></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>Wait for me to merge</strong><p>On: finished work waits for you to review and merge. Off: once it passes vetting, Borgata merges it into the work branch itself. It never merges into <span class="mono">{{ gitcfg.get("base_branch") or "main" }}</span>, <span class="mono">main</span> or <span class="mono">master</span>, critical tasks always wait, and rackets on a git host wait for you to merge the PR there.</p></div>
+        <div class="how check"><input type="hidden" name="merge_setting" value="1"><label class="switch"><input type="checkbox" name="wait_for_me"{% if not gitcfg.get("auto_merge") %} checked{% endif %} aria-label="Wait for me to merge"><span></span></label></div>
+      </div>
       <div class="setting">
         <div class="what"><strong>Capo crew</strong><p>Who writes the code by default. <em>claude</em> makes Claude the floor for every job.</p></div>
         <div class="how"><select name="crew" aria-label="Capo crew">
@@ -225,6 +234,8 @@
         </label>
         <label class="check" style="margin-top: 18px"><input type="checkbox" name="critical"> Critical <span class="hint">forces Claude</span></label>
       </div>
+      <label>Merge into <span class="hint">optional — default: {{ (racket.settings.get("git") or {}).get("work_branch") or (racket.settings.get("git") or {}).get("base_branch") or "main" }}</span>
+        <input name="target_branch" placeholder="{{ (racket.settings.get('git') or {}).get('work_branch') or 'work branch' }}" spellcheck="false" pattern="[A-Za-z0-9][A-Za-z0-9._/\-]{0,199}"></label>
     </div>
     <div class="dfoot">
       <button type="button" onclick="borgataClose('new-task')">Cancel</button>

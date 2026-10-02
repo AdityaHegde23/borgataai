@@ -57,6 +57,22 @@ def base_branch(racket: Racket) -> str:
     return base
 
 
+def work_branch(racket: Racket) -> str:
+    """Where task work goes by default (D-042): `git.work_branch`, else the base branch."""
+    work = str(racket.settings.get("git", {}).get("work_branch") or "") or base_branch(racket)
+    if work.startswith("-"):
+        raise TurfError(f"invalid work branch {work!r}")
+    return work
+
+
+def target_branch(racket: Racket, job: Job) -> str:
+    """The branch this job starts from and merges into: its own, else the work branch."""
+    target = job.target_branch or work_branch(racket)
+    if target.startswith("-"):
+        raise TurfError(f"invalid target branch {target!r}")
+    return target
+
+
 def branch_for(racket: Racket, job: Job) -> str:
     """`<prefix><job-id>`, or `<prefix><ticket-slug>-<job-id>` for a job with a ticket."""
     prefix = str(racket.settings.get("git", {}).get("branch_prefix", "agent/"))
@@ -99,9 +115,10 @@ def fetch_base(repo: Path, base: str) -> bool:
     return True
 
 
-def base_ref(racket: Racket) -> str:
-    """`origin/<base>` when the repo has that remote-tracking ref, else the local base."""
-    base = base_branch(racket)
+def base_ref(racket: Racket, branch: str | None = None) -> str:
+    """`origin/<branch>` when the repo has that remote-tracking ref, else the local branch.
+    `branch` defaults to the base branch."""
+    base = branch or base_branch(racket)
     repo = racket.racket_path
     if has_origin(repo) and _has_ref(repo, f"refs/remotes/origin/{base}"):
         return f"origin/{base}"
@@ -110,7 +127,8 @@ def base_ref(racket: Racket) -> str:
 
 def for_job(racket: Racket, job: Job, path: Path) -> Turf:
     """The Turf record for a job's existing worktree."""
-    return Turf(path, branch_for(racket, job), base_branch(racket), base_ref(racket))
+    target = target_branch(racket, job)
+    return Turf(path, branch_for(racket, job), target, base_ref(racket, target))
 
 
 def create(racket: Racket, job: Job, turf_root: Path) -> Turf:
@@ -118,22 +136,36 @@ def create(racket: Racket, job: Job, turf_root: Path) -> Turf:
     ensure_outside_repos(turf_root)
     path = turf_root / racket.id / job.id
     branch = branch_for(racket, job)
-    base = base_branch(racket)
+    base = target_branch(racket, job)
     repo = racket.racket_path
     if has_origin(repo):
         fetch_base(repo, base)
+    ensure_branch(racket, base)
     if (path / ".git").exists():
-        return Turf(path, branch, base, base_ref(racket))
+        return Turf(path, branch, base, base_ref(racket, base))
     path.parent.mkdir(parents=True, exist_ok=True)
     if _has_ref(repo, f"refs/heads/{branch}"):
         _git(repo, "worktree", "add", str(path), branch)
     else:
-        start = base_ref(racket)  # origin/<base> when there is one: new work starts fresh
+        start = base_ref(racket, base)  # origin/<base> when there is one: work starts fresh
         ref = f"refs/remotes/{start}" if start != base else f"refs/heads/{base}"
         if not _has_ref(repo, ref):
             raise TurfError(f"base branch {base!r} not found in {repo}")
         _git(repo, "worktree", "add", "--no-track", "-b", branch, str(path), start)
-    return Turf(path, branch, base, base_ref(racket))
+    return Turf(path, branch, base, base_ref(racket, base))
+
+
+def ensure_branch(racket: Racket, branch: str) -> None:
+    """A work branch that doesn't exist yet is created from the base branch (D-042). Only a
+    new ref is written; Don's checkout and existing branches are untouched."""
+    repo = racket.racket_path
+    if _has_ref(repo, f"refs/heads/{branch}") or _has_ref(repo, f"refs/remotes/origin/{branch}"):
+        return
+    project = base_branch(racket)
+    if branch == project:
+        return  # the create() check reports a missing base branch
+    _git(repo, "branch", "--no-track", branch, base_ref(racket, project))
+    log.info("work_branch_created", repo=str(repo), branch=branch, start=project)
 
 
 def remove(racket: Racket, turf: Path) -> None:
