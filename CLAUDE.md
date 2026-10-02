@@ -15,7 +15,7 @@ All phases (0–8, `docs/PROJECT.md` §17) are built and in review as stacked PR
 - The Underboss agent and the Consiglieres are agents, but their guards are code: vetting, crew floor, sit-down triggers, budgets and caps are enforced inside their tools, never by prompt.
 - Rackets are isolated: no code path may read one racket's dossier, context or turf while working on another. Consigliere tools are bound to one racket at construction and take no `racket_id`. Only the Underboss reads across rackets, and only kick-ups and the Books' state; it acts downward through ledgered orders, never by reading racket internals.
 - The Underboss never reads sit-down details, only `sitdown_required` and urgency.
-- No autonomous merge or deploy. Agents push job branches and open PRs only.
+- No autonomous deploy, and no autonomous merge into a protected branch. Agents push job branches and open PRs only. The one merge Borgata does itself is code (`automerge.py`, D-042): into a work branch Don chose, with "Wait for me to merge" off, local rackets only, never into the base branch, `main` or `master`, never for critical tasks, and only after vetting passed on HEAD.
 - Never use `--dangerously-skip-permissions` in Capo launches.
 - Each crew plugin builds its hit's environment explicitly from an allowlist; local-crew `ANTHROPIC_*` variables must never leak into Claude-crew hits.
 - No secrets in code, config, manifests, dossiers, contracts, kick-ups or logs. Use the macOS Keychain via `keyring`. Omertà (secret scan) runs on every diff.

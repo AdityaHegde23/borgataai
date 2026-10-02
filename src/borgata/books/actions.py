@@ -27,7 +27,7 @@ from typing import Any
 
 import structlog
 
-from borgata import gitident
+from borgata import branches, gitident
 from borgata.books import state
 from borgata.clock import now_iso
 from borgata.db import family, ledger, whispers
@@ -67,6 +67,8 @@ class Flags:
     author_name: str | None = None  # commit identity for client repos (D-025)
     author_email: str | None = None
     front: str | None = None  # None: unchanged. "local" keeps work on this machine (D-035)
+    work_branch: str | None = None  # where task work merges (D-042); None: the base branch
+    auto_merge: bool | None = None  # None: unchanged; False: "Wait for me to merge" (default)
 
 
 def parse_flags(
@@ -82,6 +84,8 @@ def parse_flags(
     author_email: str = "",
     front: str = "",
     fronts: tuple[str, ...] = (),
+    work_branch: str = "",
+    wait_for_me: bool | None = None,
 ) -> Flags:
     """Validate the flags form. Associates come as a comma-separated list; `fronts` are
     the registered fronts a racket may switch to."""
@@ -109,7 +113,12 @@ def parse_flags(
         raise BooksError("the git author name must be one line without < or >")
     if author_email and not gitident.valid_email(author_email):
         raise BooksError(f"{author_email!r} isn't an email address")
+    work_branch = work_branch.strip()
+    if work_branch and not branches.valid(work_branch):
+        raise BooksError(f"{work_branch!r} isn't a valid branch name")
     return Flags(
+        work_branch=work_branch or None,
+        auto_merge=None if wait_for_me is None else not wait_for_me,
         front=front or None,
         author_name=author_name or None,
         author_email=author_email or None,
@@ -155,10 +164,12 @@ def set_flags(conn: sqlite3.Connection, racket_id: str, flags: Flags) -> list[st
                     "(git remote add origin …) before switching from local"
                 )
             conn.execute("UPDATE rackets SET front = ? WHERE id = ?", (flags.front, racket_id))
-        if "author_name" in changes or "author_email" in changes:
+        if changes.keys() & {"author_name", "author_email", "work_branch", "auto_merge"}:
             settings = dict(racket.settings)
             git = dict(settings.get("git") or {})
-            for key in ("author_name", "author_email"):
+            if flags.auto_merge is not None:
+                git["auto_merge"] = flags.auto_merge
+            for key in ("author_name", "author_email", "work_branch"):
                 value = getattr(flags, key)
                 if value:
                     git[key] = value
@@ -192,7 +203,11 @@ def _flag_changes(racket: Racket, flags: Flags) -> dict[str, Any]:
         "associates": list(racket.associates),
         "author_name": (racket.settings.get("git") or {}).get("author_name"),
         "author_email": (racket.settings.get("git") or {}).get("author_email"),
+        "work_branch": (racket.settings.get("git") or {}).get("work_branch"),
+        "auto_merge": bool((racket.settings.get("git") or {}).get("auto_merge")),
     }
+    if flags.auto_merge is None:
+        current.pop("auto_merge")
     if flags.front is not None:
         current["front"] = racket.front
     wanted = {**flags.__dict__, "associates": list(flags.associates)}
@@ -240,8 +255,12 @@ def add_job(
     description: str,
     priority: int,
     critical: bool,
+    target_branch: str = "",
 ) -> Job:
     title = title.strip()
+    target_branch = target_branch.strip()
+    if target_branch and not branches.valid(target_branch):
+        raise BooksError(f"{target_branch!r} isn't a valid branch name")
     if not title or len(title) > TITLE_MAX:
         raise BooksError(f"a job needs a title of at most {TITLE_MAX} characters")
     if not 1 <= priority <= 5:
@@ -258,6 +277,7 @@ def add_job(
             source="don",
             priority=priority,
             critical=critical,
+            target_branch=target_branch or None,
         )
         ledger.write(conn, ACTOR, "job_added", racket_id=racket_id, job_id=job.id)
         whispers.add(conn, "job_added", racket_id=racket_id, job_id=job.id)

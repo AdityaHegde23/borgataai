@@ -13,7 +13,7 @@ from typing import Any, Literal, cast
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
-from borgata import gitident, tickets
+from borgata import automerge, gitident, tickets
 from borgata.capo import turf as turf_mod
 from borgata.capo.dispatcher import DispatchError, enqueue_capo, set_brief
 from borgata.consigliere import guards, oldjobs, review
@@ -198,7 +198,18 @@ def open_pr(ctx: TickContext, a: OpenPr) -> str:
             job_id=job.id,
             detail={"url": url, "branch": t.branch},
         )
-    return f"{'updated' if action == 'pr_updated' else 'opened'} {url}"
+    opened = f"{'updated' if action == 'pr_updated' else 'opened'} {url}"
+    merge = automerge.try_merge(
+        ctx.conn,
+        ctx.racket,
+        job,
+        branch=t.branch,
+        target=t.base,
+        turf_root=ctx.settings.turf_root,
+    )
+    if merge.merged:
+        return f"{opened}; merged into {t.base} ({merge.detail}): the job is done"
+    return f"{opened}; waiting for Don to merge ({merge.detail})"
 
 
 def _vetted_on_head(ctx: TickContext, job_id: str, t: turf_mod.Turf) -> None:

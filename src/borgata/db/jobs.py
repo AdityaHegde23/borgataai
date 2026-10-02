@@ -28,6 +28,7 @@ def create(
     critical: bool = False,
     parent_id: str | None = None,
     ticket: str | None = None,
+    target_branch: str | None = None,
 ) -> Job:
     """`ticket` is validated here (tickets.TicketError), whoever the caller is."""
     ticket = tickets.clean(ticket)
@@ -36,8 +37,8 @@ def create(
     conn.execute(
         """
         INSERT INTO jobs (id, racket_id, parent_id, title, description, source, priority,
-                          critical, ticket, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          critical, ticket, target_branch, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             job_id,
@@ -49,6 +50,7 @@ def create(
             priority,
             int(critical),
             ticket,
+            target_branch,
             now,
             now,
         ),

@@ -164,8 +164,14 @@ def set_flags(
     author_name: Annotated[str, Form()] = "",
     author_email: Annotated[str, Form()] = "",
     front: Annotated[str, Form()] = "",
+    work_branch: Annotated[str, Form()] = "",
+    wait_for_me: Checkbox = None,
+    merge_setting: Annotated[str, Form()] = "",
 ) -> Response:
     flags = actions.parse_flags(
+        work_branch=work_branch,
+        # The switch only counts when the form carries it: a missing field changes nothing.
+        wait_for_me=(wait_for_me is not None) if merge_setting else None,
         front=front,
         fronts=tuple(get_registry().names("fronts")),
         author_name=author_name,
@@ -234,6 +240,7 @@ def add_job(
     description: Annotated[str, Form()] = "",
     priority: Annotated[int, Form()] = 3,
     critical: Checkbox = None,
+    target_branch: Annotated[str, Form()] = "",
 ) -> Response:
     with db(request) as conn:
         actions.add_job(
@@ -243,6 +250,7 @@ def add_job(
             description=description,
             priority=priority,
             critical=critical is not None,
+            target_branch=target_branch,
         )
     return back(f"/r/{racket_id}?ok={quote('Task added')}#board")
 

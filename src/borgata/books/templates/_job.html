@@ -14,6 +14,7 @@
         {% if j.crew_used %}<span>{{ j.crew_used }} crew</span>{% endif %}
         {% if j.attempts %}<span>{{ j.attempts }} {{ "try" if j.attempts == 1 else "tries" }}</span>{% endif %}
         {% if j.ticket %}<span class="mono">{{ j.ticket }}</span>{% endif %}
+        <span>→ <span class="mono">{{ j.target_branch or (racket.settings.get("git") or {}).get("work_branch") or (racket.settings.get("git") or {}).get("base_branch") or "main" }}</span></span>
         {% if live %}<span class="live-dot"></span><span>live</span>{% endif %}
       </div>
     </div>

@@ -87,6 +87,7 @@ class Job:
     pr_url: str | None = None
     created_at: str = ""
     ticket: str | None = None  # an outside reference, e.g. PROJ-123 or #45 (D-028)
+    target_branch: str | None = None  # where its work merges; None: the racket's work branch
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Job:
@@ -105,4 +106,5 @@ class Job:
             pr_url=row["pr_url"],
             created_at=row["created_at"],
             ticket=row["ticket"] if "ticket" in row.keys() else None,  # noqa: SIM118 (Row)
+            target_branch=row["target_branch"] if "target_branch" in row.keys() else None,  # noqa: SIM118
         )

@@ -428,3 +428,23 @@ def test_since_filter() -> None:
     assert fmt_since("2026-10-02T10:55:00.000Z", now) == "1h 5m"
     assert fmt_since("2026-09-30T09:00:00.000Z", now) == "2d 3h"
     assert fmt_since(None, now) == "" and fmt_since("nope", now) == ""
+
+
+def test_work_branch_and_merge_settings(books: Books) -> None:
+    form = {**FLAGS, "work_branch": "dev", "merge_setting": "1"}  # switch off: auto-merge
+    assert books.post("/r/alpha/flags", form).status_code == 303
+    git = json.loads(books.racket()["settings"])["git"]
+    assert (git["work_branch"], git["auto_merge"]) == ("dev", True)
+    books.post("/r/alpha/flags", {**FLAGS, "work_branch": "dev"})  # an old form: unchanged
+    assert json.loads(books.racket()["settings"])["git"]["auto_merge"] is True
+    books.post("/r/alpha/flags", {**form, "wait_for_me": "on"})
+    assert json.loads(books.racket()["settings"])["git"]["auto_merge"] is False
+    assert books.post("/r/alpha/flags", {**FLAGS, "work_branch": "a..b"}).status_code == 400
+    page = books.get("/r/alpha").text
+    assert "Work branch" in page and "Wait for me to merge" in page
+
+
+def test_task_with_its_own_target_branch(books: Books) -> None:
+    books.post("/r/alpha/jobs", {"title": "Hotfix", "target_branch": "release/1"})
+    assert books.conn.execute("SELECT target_branch FROM jobs").fetchone()[0] == "release/1"
+    assert books.post("/r/alpha/jobs", {"title": "x", "target_branch": "-bad"}).status_code == 400
