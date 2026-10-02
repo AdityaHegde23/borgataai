@@ -255,3 +255,8 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Decision:** a local review's Merge no longer requires a spotless checkout. Borgata first computes the merge with `git merge-tree --write-tree` (nothing in Don's checkout is touched) and refuses only if it would conflict, or if it would change a file Don has uncommitted (or untracked) work in, naming those files. Otherwise `git merge --no-ff` runs in his checkout and his other uncommitted work stays as it is. The base branch must still be checked out. Sit-down questions, their context and agent notes are rendered as markdown (raw HTML escaped), and an inline enumeration ("… (1) … (2) …") becomes a numbered list; the Consigliere is told to write questions that way.
 **Why:** Don had moved `project.md.rtf` into the dossier, leaving its deletion uncommitted, and every review was refused because of it. Sit-down text showed as one bold paragraph.
 **Undo:** `books/review.blockers`; the `agent` template filter.
+
+### D-046 · 2026-10-02 · The orb is Borgata's logo
+**Decision:** the animated gradient orb (purple → pink → blue → green ring around a dark glass core, turning slowly) becomes Borgata's logo: the live CSS orb in the sidebar brand, and `static/logo.svg` (a static rendering with a slow SVG spin) as the browser-tab and touch icon.
+**Why:** Don liked it and asked for it as the official logo.
+**Undo:** `_sidebar.html` brand, the icon links in `base.html`.

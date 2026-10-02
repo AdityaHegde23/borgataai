@@ -718,3 +718,7 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48
 select[multiple] { height: auto; padding: 4px; }
 .link-form { gap: 8px; align-items: center; } .link-form select { max-width: 420px; }
 .sitdown .ctx { margin: 0 0 10px; } .sitdown .ctx .prose { padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); margin-top: 6px; }
+
+/* ---------- brand: the orb is Borgata's logo (D-046) ---------- */
+.brand-orb { width: 30px; height: 30px; }
+.brand:hover .brand-orb { animation-duration: 2.5s; }
