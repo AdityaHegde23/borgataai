@@ -54,6 +54,9 @@ def brief(ctx: TickContext) -> str:
         feedback = family.get(ctx.conn, f"pr_feedback:{j.id}")
         if feedback:
             lines.append(f"  PR feedback: {feedback[:400]}")
+        note = family.get(ctx.conn, f"don_note:{j.id}")
+        if note:  # Don sent a blocked task back with this (D-040)
+            lines.append(f"  Don's note when he sent it back: {note[:600]}")
     lines += ["", "Recent Capo hits:"]
     rows = ctx.conn.execute(
         "SELECT id, job_id, crew, status, result FROM hits WHERE racket_id = ? AND role = 'capo' "

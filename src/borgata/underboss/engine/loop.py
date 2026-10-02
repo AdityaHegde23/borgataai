@@ -69,6 +69,7 @@ WAKE_TYPES = frozenset(
     {
         "job_deleted",
         "sitdown_dismissed",
+        "job_sent_back",
         "pr_merged",
         "pr_rejected",
         "pr_changes_requested",
@@ -94,6 +95,13 @@ AGENT_ROLES = ("consigliere", "underboss")
 def spawn_runner(settings: Settings, hit_id: str) -> int:
     """Start the Capo runner for a hit in its own session; returns its pid."""
     return _spawn_module(settings, hit_id, CAPO_RUNNER)
+
+
+RUNNER_MODULES = {
+    "capo": "borgata.capo.runner",
+    "consigliere": CONSIGLIERE_RUNNER,
+    "underboss": UNDERBOSS_RUNNER,
+}
 
 
 def spawn_consigliere(settings: Settings, hit_id: str) -> int:
@@ -239,7 +247,10 @@ class Engine:
             pid = int(pid_file.read_text().strip())
         except ValueError:
             return False
-        return _alive(pid, expect="borgata.capo.runner")
+        # Each role runs its own module; matching the right one guards against pid reuse.
+        # (Matching the Capo module for every role made every agent tick look lost after
+        # one engine tick, so a second tick of the same racket started beside it.)
+        return _alive(pid, expect=RUNNER_MODULES.get(hit.role, "borgata.capo.runner"))
 
     def _whispers(self, conn: sqlite3.Connection, report: TickReport) -> None:
         rows = conn.execute(

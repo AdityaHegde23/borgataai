@@ -317,6 +317,15 @@ def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any
         f"AND title NOT LIKE '{ONBOARDING_LIKE}' ORDER BY priority, created_at",
         (racket_id,),
     ).fetchall()
+    # Ready jobs whose latest sit-down Don answered: shown as "answered · next up".
+    answered = {
+        r[0]
+        for r in conn.execute(
+            "SELECT s.job_id FROM sitdowns s WHERE s.racket_id = ? AND s.status = 'answered' "
+            "AND s.created_at = (SELECT MAX(created_at) FROM sitdowns t WHERE t.job_id = s.job_id)",
+            (racket_id,),
+        )
+    }
     columns = []
     for key, title, statuses in BOARD_COLUMNS:
         jobs = [dict(r) for r in rows if r["status"] in statuses]
@@ -324,6 +333,7 @@ def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any
             jobs = sorted(jobs, key=lambda j: j.get("done_at") or "", reverse=True)[:20]
         for j in jobs:
             j["local_review"] = bool(j.get("pr_url") and str(j["pr_url"]).startswith("local://"))
+            j["answered"] = j["status"] == "ready" and j["id"] in answered
         columns.append({"key": key, "title": title, "jobs": jobs})
     return columns
 
@@ -430,3 +440,85 @@ def shell(conn: sqlite3.Connection) -> dict[str, Any]:
         "review_total": sum(r.get("review", 0) for r in rackets),
         "sitdown_total": sum(r.get("sitdowns", 0) for r in rackets),
     }
+
+
+_EVENT_WORDS = {
+    "job_added": "Added",
+    "job_created": "Created by the Consigliere",
+    "capo_sent": "Sent to a Capo",
+    "capo_finished": "Capo finished",
+    "vetting_report": "Vetted",
+    "pr_opened": "Opened for review",
+    "job_blocked": "Blocked",
+    "job_dropped": "Dropped by the Consigliere",
+    "job_deleted": "Deleted",
+    "job_sent_back": "Sent back by Don",
+    "sitdown_called": "Asked you",
+    "sitdown_answered": "You answered",
+    "sitdown_dismissed": "You dismissed a question",
+    "local_review_merged": "Merged",
+    "pr_merged": "Merged",
+    "pr_rejected": "Changes requested",
+}
+
+
+def job_detail(conn: sqlite3.Connection, racket_id: str, job_id: str) -> dict[str, Any] | None:
+    """Everything the task pop-up shows (D-040): the job, why it needs Don, its questions,
+    its runs (live log of the newest) and a timeline."""
+    job = conn.execute(
+        "SELECT * FROM jobs WHERE id = ? AND racket_id = ?", (job_id, racket_id)
+    ).fetchone()
+    if job is None:
+        return None
+    blocked = conn.execute(
+        "SELECT summary, created_at FROM kickups WHERE racket_id = ? AND kind = 'blocked' "
+        "AND (json_extract(metrics, '$.job_id') = ? OR summary LIKE ? ESCAPE '\\') "
+        "ORDER BY created_at DESC LIMIT 1",
+        (racket_id, job_id, _like_prefix(job["title"]) + ": %"),
+    ).fetchone()
+    reason = None
+    if blocked is not None and job["status"] in ("blocked", "failed"):
+        reason = str(blocked["summary"]).removeprefix(f"{job['title']}: ")
+    sitdowns = [
+        {**dict(r), "options": _options(r["options"])}
+        for r in conn.execute(
+            "SELECT id, question, context, options, status, answer, created_at, answered_at "
+            "FROM sitdowns WHERE job_id = ? ORDER BY created_at",
+            (job_id,),
+        )
+    ]
+    hits = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, role, crew, model, status, started_at, ended_at, exit_reason FROM hits "
+            "WHERE job_id = ? ORDER BY started_at DESC LIMIT 10",
+            (job_id,),
+        )
+    ]
+    timeline = [
+        {
+            "at": r["ts"],
+            "what": _EVENT_WORDS.get(r["action"], r["action"].replace("_", " ")),
+            "who": r["actor"],
+        }
+        for r in conn.execute(
+            "SELECT ts, actor, action FROM ledger WHERE job_id = ? AND action NOT LIKE 'tool:%' "
+            "ORDER BY id DESC LIMIT 40",
+            (job_id,),
+        )
+    ]
+    return {
+        "job": dict(job),
+        "reason": reason,
+        "open_sitdowns": [s for s in sitdowns if s["status"] == "open"],
+        "history": [s for s in sitdowns if s["status"] == "answered"],
+        "hits": hits,
+        "live_hit": next((h for h in hits if h["status"] in ("running", "queued")), None),
+        "timeline": timeline,
+        "live": job["status"] in ("in_progress", "vetting")
+        or any(h["status"] in ("running", "queued") for h in hits),
+    }
+
+
+def _like_prefix(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

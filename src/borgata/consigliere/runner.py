@@ -13,9 +13,12 @@ Checkpoints live in the racket's `.borgata/local/checkpoints.db`, separate from 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import sqlite3
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,6 +41,7 @@ from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.connection import connect
 from borgata.db.tx import transaction
 from borgata.dossier.store import local_dir
+from borgata.models import Racket
 from borgata.plugins.registry import Registry, get_registry
 
 logger = structlog.get_logger(__name__)
@@ -71,6 +75,49 @@ def run_tick(
         raise ValueError(f"no consigliere tick {hit_id!r}")
     racket = rackets_repo.get(conn, hit.racket_id)
     assert racket is not None
+    with _racket_lock(racket) as held:
+        if not held:  # another tick of this racket is still running: never two at once
+            outcome = TickOutcome("waiting", "another tick of this racket is running")
+            _finish_skipped(conn, hit_id, outcome)
+            return outcome
+        return _run_locked(conn, settings, registry, hit_id, racket, model=model, fallback=fallback)
+
+
+@contextmanager
+def _racket_lock(racket: Racket) -> Iterator[bool]:
+    """An exclusive, non-blocking lock on the racket's .borgata/local/tick.lock. The OS drops
+    it when the process dies, so a crashed tick never leaves the racket locked."""
+    local = local_dir(racket.dossier_path)
+    local.mkdir(parents=True, exist_ok=True)
+    with (local / "tick.lock").open("w") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _finish_skipped(conn: sqlite3.Connection, hit_id: str, outcome: TickOutcome) -> None:
+    with transaction(conn):
+        hits_repo.finish(
+            conn, hit_id, status="succeeded", exit_reason=f"{outcome.status}: {outcome.detail}"
+        )
+
+
+def _run_locked(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    registry: Registry,
+    hit_id: str,
+    racket: Racket,
+    *,
+    model: Any,
+    fallback: bool,
+) -> TickOutcome:
     limits = racket.settings.get("limits", {})
     steps = int(
         limits.get("consigliere_steps_per_tick") or settings.limits.consigliere_steps_per_tick

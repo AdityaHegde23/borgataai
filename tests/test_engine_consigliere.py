@@ -160,3 +160,45 @@ def test_prs_are_polled_at_most_every_ten_minutes(family: Family) -> None:
     FakeFront.state = PrState("merged")
     assert _engine(family, Spawns(), now + timedelta(minutes=5)).tick(family.db).prs == []
     assert _engine(family, Spawns(), now + timedelta(minutes=11)).tick(family.db).prs != []
+
+
+def test_a_running_tick_is_not_lost_and_no_second_tick_starts(family: Family) -> None:
+    """Regression: the liveness check matched the Capo module for every role, so a live
+    Consigliere tick looked lost after one engine tick and a second one started beside it."""
+    import subprocess
+    import sys
+
+    from borgata.capo.dispatcher import hit_dir_for
+    from borgata.capo.runner import RUNNER_PID
+
+    spawns = Spawns()
+    [hit_id] = _engine(family, spawns).tick(family.db).ticks
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "borgata.consigliere.runner"]
+    )
+    try:
+        hit_dir = hit_dir_for(family.settings, hit_id)
+        hit_dir.mkdir(parents=True, exist_ok=True)
+        (hit_dir / RUNNER_PID).write_text(str(proc.pid))
+        family_db.put(family.db, "consigliere_wake:demo", "now")  # news arrives meanwhile
+        later = datetime.now(UTC) + timedelta(minutes=5)
+        report = _engine(family, spawns, later).tick(family.db)
+        assert hit_id not in report.lost and report.ticks == []
+        hit = hits_repo.get(family.db, hit_id)
+        assert hit is not None and hit.status == "running"
+    finally:
+        proc.kill()
+
+
+def test_two_ticks_of_one_racket_never_run_at_once(family: Family) -> None:
+    from borgata.consigliere.runner import _racket_lock
+    from borgata.db import rackets as rackets_repo
+
+    racket = rackets_repo.get(family.db, "demo")
+    assert racket is not None
+    with _racket_lock(racket) as first:
+        assert first
+        with _racket_lock(racket) as second:
+            assert not second
+    with _racket_lock(racket) as again:
+        assert again
