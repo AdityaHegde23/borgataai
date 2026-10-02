@@ -142,7 +142,7 @@ def stop_cmd() -> None:
     """Pause everything to free the laptop: no new work, running hits stopped (their jobs
     resume on start), engine, Lookout and Books shut down. Ollama is left alone."""
     settings = _cli._settings()
-    with _db(settings) as conn:
+    with _db(settings, any_version=True) as conn:  # works with migrations pending
         counts = control.stand_down(conn, settings)
         left = control.wait_for_capos(conn)
     stopped = daemons.stop(settings)
@@ -160,8 +160,12 @@ def stop_cmd() -> None:
 def start_cmd(
     books: Annotated[bool, typer.Option(help="Also serve the Books.")] = True,
 ) -> None:
-    """Resume after `borgata stop` (or start the family the first time)."""
+    """Resume after `borgata stop` (or start the family the first time). Pending
+    migrations are applied first."""
     settings = _cli._settings()
+    applied = _cli._migrate_pending(settings)
+    if applied:
+        typer.echo(f"applied migrations: {', '.join(f'{v:03d}' for v in applied)}")
     with _db(settings) as conn:
         control.stand_up(conn)
     names = [n for n in daemons.DAEMONS if books or n != "books"]

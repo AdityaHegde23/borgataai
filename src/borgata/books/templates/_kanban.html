@@ -21,7 +21,7 @@
          hx-get="/r/{{ racket.id }}/jobs/{{ j.id }}" hx-target="#job-body" hx-swap="innerHTML"
          hx-trigger="click[!event.target.closest('a,button')], keyup[key=='Enter']"
          hx-on::after-request="borgataOpen('job-dialog')">
-      <div class="t">{{ j.title }}
+      <div class="t"><span class="seq">#{{ j.seq }}</span> {{ j.title }}
         <button class="ghost sm del" type="button" aria-label="Delete task" title="Delete task"
           hx-post="/r/{{ racket.id }}/jobs/{{ j.id }}/delete" hx-target="#kanban-wrap" hx-swap="outerHTML"
           hx-confirm="Delete “{{ j.title }}”?{% if j.status in ('in_progress', 'vetting') %} Its running hit is stopped.{% endif %}{% if j.pr_url and not j.local_review %} The open PR stays — close it on the git host if you want.{% endif %}">×</button></div>
@@ -35,6 +35,8 @@
         {% if j.crew_used %}<span>{{ j.crew_used }}</span>{% endif %}
         {% if j.critical %}<span class="badge alert">critical</span>{% endif %}
         {% if j.answered %}<span class="badge ok">answered · next up</span>{% endif %}
+        {% if j.waits %}<span class="badge" title="starts by itself once these finish">{{ j.waits.split(";")[0] }}</span>{% endif %}
+        {% if j.lane %}<span class="badge{% if j.lane.startswith('running') %} live{% endif %}">{{ j.lane }}</span>{% endif %}
       </div>
       {% if j.local_review %}<a class="button sm primary" href="/r/{{ racket.id }}/review/{{ j.id }}">Review changes</a>
       {% elif j.pr_url %}<a class="button sm" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">Open PR ↗</a>{% endif %}

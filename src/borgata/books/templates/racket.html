@@ -234,6 +234,12 @@
         </label>
         <label class="check" style="margin-top: 18px"><input type="checkbox" name="critical"> Critical <span class="hint">forces Claude</span></label>
       </div>
+      {% if pickable %}
+      <label>Depends on <span class="hint">optional — it starts once these finish (Cmd/Ctrl-click for several)</span>
+        <select name="depends_on" multiple size="{{ [pickable | length, 5] | min }}">
+          {% for p in pickable %}<option value="{{ p.id }}">#{{ p.seq }} {{ p.title[:70] }}</option>{% endfor %}
+        </select></label>
+      {% endif %}
       <label>Merge into <span class="hint">optional — default: {{ (racket.settings.get("git") or {}).get("work_branch") or (racket.settings.get("git") or {}).get("base_branch") or "main" }}</span>
         <input name="target_branch" placeholder="{{ (racket.settings.get('git') or {}).get('work_branch') or 'work branch' }}" spellcheck="false" pattern="[A-Za-z0-9][A-Za-z0-9._/\-]{0,199}"></label>
     </div>

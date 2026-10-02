@@ -72,10 +72,12 @@ def test_job_to_capo_to_vetting_to_pr(family: Family) -> None:
             job_id=job.id,
             contract="Write capo_output.txt.",
             allowed_paths=["capo_output.txt"],
-        )
+        ),
+        call("end_tick", summary="sent"),
     )
     out = tick(family, first)
-    assert out.status == "waiting" and "capo" in out.detail
+    assert out.status == "finished"  # D-043: sending a Capo doesn't pause the racket
+    assert "Carry on" in tool_results(first)[0]
     assert job_status(family, job.id) == "in_progress"
 
     capo_hit = run_queued_capo(family)
@@ -87,9 +89,9 @@ def test_job_to_capo_to_vetting_to_pr(family: Family) -> None:
     )
     out = tick(family, second)
     assert out.status == "finished"
-    # The agent saw the Capo result with a vetting report run by the shell, not by itself.
-    resumed = tool_results(second)[0]
-    assert capo_hit in resumed and '"passed": true' in resumed
+    # The agent saw the Capo result at muster, with vetting run by code, not by itself.
+    brief = str(second.seen[0][1].content)
+    assert capo_hit in brief and "vetting passed" in brief
     assert job_status(family, job.id) == "in_review"
     assert FakeFront.opened and FakeFront.opened[0]["branch"] == f"agent/{job.id}"
     actions = {r["action"] for r in family.db.execute("SELECT action FROM ledger")}
@@ -99,15 +101,32 @@ def test_job_to_capo_to_vetting_to_pr(family: Family) -> None:
         "SELECT value FROM dossier WHERE namespace = 'racket:demo' AND key = 'capo_learnings'"
     ).fetchone()
     assert learned and "tests live in tests/" in learned["value"]
-    # Only one Capo hit despite the tool re-running on resume.
     assert family.db.execute("SELECT COUNT(*) FROM hits WHERE role='capo'").fetchone()[0] == 1
+    third = Script(call("end_tick", summary="s"))
+    tick(family, third)
+    assert "Capo results since" not in str(third.seen[0][1].content)  # reviewed once only
 
 
-def test_waiting_tick_does_nothing_until_the_capo_is_done(family: Family) -> None:
-    job = family.job()
-    tick(family, Script(call("send_capo", job_id=job.id, contract="do it")))
-    out = tick(family, Script())  # capo still queued
-    assert out.status == "waiting" and "still running" in out.detail
+def test_independent_jobs_start_side_by_side_and_chains_wait(family: Family) -> None:
+    """D-043: two independent jobs both start in one tick; a dependent one waits."""
+    from borgata.db import chains
+
+    a, b = family.job(title="A"), family.job(title="B")
+    c = family.job(title="C")
+    chains.add_deps(family.db, c.id, "demo", [f"#{a.seq}"])
+    model = Script(
+        call("send_capo", job_id=a.id, contract="do a", crew="claude"),
+        call("send_capo", job_id=b.id, contract="do b", crew="claude"),
+        call("send_capo", job_id=c.id, contract="do c", crew="claude"),
+        call("send_capo", job_id=a.id, contract="again", crew="claude"),
+        call("end_tick", summary="s"),
+    )
+    tick(family, model)
+    results = tool_results(model)
+    assert "sent for" in results[0] and "sent for" in results[1]
+    assert f"waits on #{a.seq}" in results[2]
+    assert "already has a Capo" in results[3]
+    assert "Ready to start now" in str(model.seen[0][1].content)
 
 
 def test_sitdown_pauses_and_resumes_with_dons_answer(family: Family) -> None:
@@ -176,8 +195,8 @@ def test_no_pr_when_vetting_fails(family: Family) -> None:
     )
     tick(family, model)
     results = tool_results(model)
-    assert '"passed": false' in results[0]
-    assert results[1].startswith("refused:")
+    assert "not passed" in str(model.seen[0][1].content)  # reviewed at muster
+    assert results[0].startswith("refused:")
     assert job_status(family, job.id) == "failed" and FakeFront.opened == []
 
 
@@ -305,7 +324,7 @@ def test_garbage_twice_falls_back_to_the_fixed_policy(family: Family) -> None:
     job = family.job(description="write capo_output.txt")
     garbage = Script(AIMessage("I think we should..."), call("no_such_tool"))
     out = tick(family, garbage)
-    assert out.status == "waiting"  # the fallback sent a Capo and paused
+    assert out.status == "finished" and "sent for" in out.detail  # the fallback sent a Capo
     assert (
         family.db.execute(
             "SELECT COUNT(*) FROM ledger WHERE action = 'consigliere_invalid_calls'"
@@ -313,7 +332,7 @@ def test_garbage_twice_falls_back_to_the_fixed_policy(family: Family) -> None:
         == 1
     )
     run_queued_capo(family)
-    out = tick(family, Script())  # resumes inside the fallback: vetting passed → PR
+    out = tick(family, Script(), fallback=True)  # muster reviews it; vetting passed → PR
     assert out.status == "finished" and "opened" in out.detail
     assert job_status(family, job.id) == "in_review"
     kinds = [r["kind"] for r in family.db.execute("SELECT kind FROM kickups")]
@@ -323,7 +342,7 @@ def test_garbage_twice_falls_back_to_the_fixed_policy(family: Family) -> None:
 def test_model_down_falls_back(family: Family) -> None:
     job = family.job()
     out = tick(family, Script(ConnectionError("ollama unreachable")))
-    assert out.status == "waiting"
+    assert out.status == "finished" and "sent for" in out.detail
     assert job_status(family, job.id) == "in_progress"
     assert (
         family.db.execute(

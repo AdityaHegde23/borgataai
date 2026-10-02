@@ -702,3 +702,14 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48
 .kcard[role="button"]:hover { border-color: color-mix(in srgb, var(--accent) 45%, transparent); transform: translateY(-1px); }
 .kcard[role="button"]:focus-visible { outline: none; box-shadow: var(--ring); }
 .kcard .age { font-variant-numeric: tabular-nums; color: var(--text-2); }
+
+/* ---------- chains (D-043) ---------- */
+.seq { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 500; margin-right: 2px; }
+.chain { display: grid; gap: 8px; }
+.chain > div { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.chip-link { display: inline-flex; gap: 4px; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px;
+  border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text); text-decoration: none; }
+.chip-link:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); text-decoration: none; }
+.chip-link.st-done { opacity: 0.7; }
+select[multiple] { height: auto; padding: 4px; }
+.link-form { gap: 8px; align-items: center; } .link-form select { max-width: 420px; }

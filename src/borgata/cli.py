@@ -51,14 +51,26 @@ def _fail(message: str) -> typer.Exit:
 
 
 @contextmanager
-def _db(settings: Settings) -> Iterator[sqlite3.Connection]:
-    """A connection to a database that is fully migrated, or a clear error."""
+def _db(settings: Settings, *, any_version: bool = False) -> Iterator[sqlite3.Connection]:
+    """A connection to a database that is fully migrated, or a clear error. `any_version`:
+    skip the check (`borgata stop` must work even with migrations pending)."""
     conn = connect(settings.db_path)
     try:
         latest = len(discover(settings.migrations_dir))
-        if current_version(conn) != latest:
+        if not any_version and current_version(conn) != latest:
             raise _fail("database is not migrated; run `borgata db migrate`")
         yield conn
+    finally:
+        conn.close()
+
+
+def _migrate_pending(settings: Settings) -> list[int]:
+    """Apply pending migrations (plain, ordered SQL files); used by `borgata start`."""
+    conn = connect(settings.db_path)
+    try:
+        return migrate(conn, settings.migrations_dir)
+    except MigrationError as exc:
+        raise _fail(str(exc)) from exc
     finally:
         conn.close()
 

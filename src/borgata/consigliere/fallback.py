@@ -2,12 +2,12 @@
 invalid tool calls. Same tools, same guards — only the choices are fixed:
 
 1. A job whose vetting passed and has no PR → open the PR.
-2. Otherwise the highest-priority open job (priority → deadline → age): failed ones are
-   retried with the vetting summary as feedback, fresh ones sent at the floor crew with the
-   job text as the contract. The graph pauses there until the Capo is back.
-3. On resume: vetting passed → open the PR; failed → leave it for the next tick's retry
-   (escalating per §10). When escalation runs out, the review step blocks the job and asks
-   Don.
+2. Then every open job that may start (no unfinished dependencies or children, D-043), in
+   priority order: failed ones are retried with the vetting summary as feedback, fresh ones
+   sent at the floor crew with the job text as the contract. They run side by side; results
+   are reviewed at a later muster.
+3. Escalation per §10 happens in that review; when it runs out, the job is blocked and Don
+   is asked.
 
 Re-running this node on resume must pick the same job, so the choice is keyed off the
 pending record the Capo call left.
@@ -33,15 +33,17 @@ def run(ctx: TickContext) -> str:
     ctx.fallback = True
     p = pending(ctx)
     if p and p.get("kind") == "capo" and str(p.get("call", "")).startswith(_PREFIX):
-        job = guards.own_job(ctx, p["job"])
+        job = guards.own_job(ctx, p["job"])  # a tick from before D-043 still waits on it
         return _send_and_follow_up(ctx, job, str(p["call"]))
+    done: list[str] = []
     for job in _open_jobs(ctx):
         if job.status == "vetting" and (latest_vetting(ctx, job.id) or {}).get("passed"):
-            return _open_pr(ctx, job)
-    for job in _open_jobs(ctx):
+            done.append(_open_pr(ctx, job))
+    for job in _open_jobs(ctx):  # every job that may start, side by side (D-043)
         if job.status in ("backlog", "ready", "failed"):
-            return _send_and_follow_up(ctx, job, f"{_PREFIX}{job.id}:{job.attempts}")
-    return "nothing to do"
+            done.append(_send_and_follow_up(ctx, job, f"{_PREFIX}{job.id}:{job.attempts}"))
+    started = [d for d in done if not d.startswith("could not send")]
+    return "; ".join(started) if started else "nothing to do"
 
 
 def _send_and_follow_up(ctx: TickContext, job: Job, call_id: str) -> str:
@@ -60,7 +62,9 @@ def _send_and_follow_up(ctx: TickContext, job: Job, call_id: str) -> str:
             )
     except guards.GuardError as exc:
         return f"could not send {job.id}: {exc}"
-    result: dict[str, Any] = json.loads(text) if text.startswith("{") else {}
+    if not text.startswith("{"):  # sent; the result is reviewed at a later muster
+        return text
+    result: dict[str, Any] = json.loads(text)
     fresh = jobs_repo.get(ctx.conn, job.id)
     assert fresh is not None
     if (result.get("vetting") or {}).get("passed"):

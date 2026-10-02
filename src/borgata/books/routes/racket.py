@@ -30,6 +30,7 @@ def _live(request: Request, racket_id: str, page: int) -> dict[str, Any]:
             "jobs": jobs_repo.list_for_racket(conn, racket_id),
             "board": queries.racket_board(conn, racket_id),
             "onboarding": queries.onboarding(conn, racket_id),
+            "pickable": queries.open_jobs_for_picker(conn, racket_id),
             "hits": queries.recent_hits(conn, racket_id),
             "sitdown_count": len(queries.open_sitdowns(conn, racket_id)),
             "ticks": ticks,
@@ -195,9 +196,21 @@ def job_detail(request: Request, racket_id: str, job_id: str) -> Response:
     with db(request) as conn:
         racket = actions.get_racket(conn, racket_id)
         detail = queries.job_detail(conn, racket_id, job_id)
+        pickable = queries.open_jobs_for_picker(conn, racket_id)
     if detail is None:
         raise actions.NotFoundError(f"no job {job_id!r} in {racket_id!r}")
-    return render(request, "_job.html", {"racket": racket, **detail})
+    linked = {d["id"] for d in detail["deps"]} | {job_id}
+    options = [p for p in pickable if p["id"] not in linked]
+    return render(request, "_job.html", {"racket": racket, "link_options": options, **detail})
+
+
+@router.post("/jobs/{job_id}/link")
+def link_job(
+    request: Request, racket_id: str, job_id: str, depends_on: Annotated[str, Form()]
+) -> Response:
+    with db(request) as conn:
+        actions.link_job(conn, racket_id, job_id, depends_on)
+    return job_detail(request, racket_id, job_id)
 
 
 @router.post("/jobs/{job_id}/send-back")
@@ -241,11 +254,13 @@ def add_job(
     priority: Annotated[int, Form()] = 3,
     critical: Checkbox = None,
     target_branch: Annotated[str, Form()] = "",
+    depends_on: Annotated[list[str] | None, Form()] = None,
 ) -> Response:
     with db(request) as conn:
         actions.add_job(
             conn,
             racket_id,
+            depends_on=depends_on or [],
             title=title,
             description=description,
             priority=priority,

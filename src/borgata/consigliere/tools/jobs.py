@@ -11,8 +11,8 @@ from borgata import tickets
 from borgata.consigliere import guards
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.tools.base import Tool, as_text
+from borgata.db import chains, ledger, whispers
 from borgata.db import jobs as jobs_repo
-from borgata.db import ledger, whispers
 from borgata.db.tx import transaction
 
 Status = Literal[
@@ -104,6 +104,11 @@ class CreateJob(BaseModel):
     parent_id: str | None = None
     priority: int = Field(3, ge=1, le=5)
     ticket: str | None = Field(None, description="Outside reference, e.g. PROJ-123 or #45")
+    depends_on: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Jobs that must finish first: ids or serial numbers like '#3'",
+    )
 
 
 def create_job(ctx: TickContext, a: CreateJob) -> str:
@@ -126,10 +131,41 @@ def create_job(ctx: TickContext, a: CreateJob) -> str:
             parent_id=a.parent_id,
             ticket=ticket,
         )
+        try:
+            chains.add_deps(ctx.conn, job.id, ctx.racket.id, a.depends_on)
+        except chains.ChainError as exc:
+            raise guards.GuardError(str(exc)) from exc
         ledger.write(ctx.conn, ctx.actor, "job_created", racket_id=ctx.racket.id, job_id=job.id)
         whispers.add(ctx.conn, "job_added", racket_id=ctx.racket.id, job_id=job.id)
     ctx.jobs_created += 1
-    return f"created {job.id}"
+    created = jobs_repo.get(ctx.conn, job.id)
+    return f"created #{created.seq if created else '?'} ({job.id})"
+
+
+class LinkJobs(BaseModel):
+    job_id: str
+    depends_on: list[str] = Field(
+        min_length=1, max_length=10, description="Jobs that must finish first: ids or '#3'"
+    )
+
+
+def link_jobs(ctx: TickContext, a: LinkJobs) -> str:
+    """Make an existing job wait for others (D-043)."""
+    job = guards.own_job(ctx, a.job_id)
+    with transaction(ctx.conn):
+        try:
+            added = chains.add_deps(ctx.conn, job.id, ctx.racket.id, a.depends_on)
+        except chains.ChainError as exc:
+            raise guards.GuardError(str(exc)) from exc
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "job_linked",
+            racket_id=ctx.racket.id,
+            job_id=job.id,
+            detail={"depends_on": added},
+        )
+    return f"#{job.seq} now {chains.why_not_start(ctx.conn, job.id) or 'can start'}"
 
 
 class SetJobPriority(BaseModel):
@@ -156,7 +192,19 @@ def set_job_priority(ctx: TickContext, a: SetJobPriority) -> str:
 TOOLS = [
     Tool("list_jobs", "List this racket's jobs, optionally by status.", ListJobs, list_jobs),
     Tool("read_job", "A job's details, recent hits, vetting and PR feedback.", ReadJob, read_job),
-    Tool("create_job", "Add or split a job (max 5 per tick).", CreateJob, create_job),
+    Tool(
+        "create_job",
+        "Add or split a job (max 5 per tick). parent_id splits a job: the parent then waits "
+        "for its children. depends_on lists jobs that must finish first.",
+        CreateJob,
+        create_job,
+    ),
+    Tool(
+        "link_jobs",
+        "Make an existing job wait until other jobs finish (dependencies).",
+        LinkJobs,
+        link_jobs,
+    ),
     Tool(
         "set_job_priority",
         "Reorder a job (1 = highest). Not for Don's critical jobs.",

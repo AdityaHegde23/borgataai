@@ -42,7 +42,7 @@ from borgata.capo.dispatcher import (
 )
 from borgata.capo.runner import RUNNER_PID
 from borgata.config import Settings
-from borgata.db import family, kickups, ledger, whispers
+from borgata.db import chains, family, kickups, ledger, whispers
 from borgata.db import hits as hits_repo
 from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
@@ -556,6 +556,7 @@ class Engine:
                     )
             self._stale_check(conn, racket, jobs, now)
             self._weekly_lint(conn, racket, now)
+            self._close_umbrellas(conn, racket)
 
     def _weekly_lint(self, conn: sqlite3.Connection, racket: Racket, now: datetime) -> None:
         """Dossier lint once a week per racket (§7.4); findings land in family state."""
@@ -634,6 +635,21 @@ class Engine:
             report.enqueued.append(queued.hit_id)
             lanes = lanes.take(queued.crew)
 
+    def _close_umbrellas(self, conn: sqlite3.Connection, racket: Racket) -> None:
+        """A split job whose children are all finished is done (D-043)."""
+        for job_id in chains.close_finished_parents(conn, racket.id):
+            with transaction(conn):
+                jobs_repo.set_status(conn, job_id, "done")
+                ledger.write(
+                    conn,
+                    ACTOR,
+                    "job_done",
+                    racket_id=racket.id,
+                    job_id=job_id,
+                    detail={"why": "all its child tasks finished"},
+                )
+                whispers.add(conn, "job_done", racket_id=racket.id, job_id=job_id)
+
     def _ready_candidates(
         self, conn: sqlite3.Connection, now: datetime
     ) -> list[tuple[Racket, Job]]:
@@ -646,7 +662,11 @@ class Engine:
                 boosted.add(racket.id)
             # Until the Consigliere triages (Phase 3), Don's backlog counts as ready (D-007).
             for status in ("ready", "backlog"):
-                items += [(racket, j) for j in jobs_repo.list_for_racket(conn, racket.id, status)]
+                items += [
+                    (racket, j)
+                    for j in jobs_repo.list_for_racket(conn, racket.id, status)
+                    if chains.why_not_start(conn, j.id) is None  # chains (D-043)
+                ]
         return queue.ordered(items, boosted)
 
     def _start_queued(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:

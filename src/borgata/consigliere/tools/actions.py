@@ -1,7 +1,7 @@
 """Action tools: send Capos, retry, open PRs, block, sit-downs, dossier writes, kick-ups.
 
-`send_capo` and `call_sitdown` pause the graph with `interrupt()`. On resume LangGraph
-re-runs the tool, so both record what they started (keyed by the tool call id) and pick it
+`call_sitdown` pauses the graph with `interrupt()` (`send_capo` did before D-043). On resume
+LangGraph re-runs the tool, so both record what they started (keyed by the tool call id) and pick it
 back up instead of starting it twice.
 """
 
@@ -47,7 +47,8 @@ class SendCapo(BaseModel):
 
 
 def send_capo(ctx: TickContext, a: SendCapo) -> str:
-    """Enqueue a Capo hit and pause until it finishes and vetting has run."""
+    """Start a Capo on a job and carry on (D-043): independent jobs run side by side. The
+    result is reviewed (vetting) at a later muster."""
     return _dispatch(ctx, a)
 
 
@@ -56,44 +57,42 @@ def _dispatch(ctx: TickContext, a: SendCapo, *, resume_from: str | None = None) 
     crew is unchanged (§8.3)."""
     p = pending(ctx)
     if p and p.get("kind") == "capo" and p.get("call") == ctx.current_call_id:
-        hit_id = p["hit"]  # resumed: the hit was already sent
-    else:
-        job = guards.own_job(ctx, a.job_id)
-        guards.attempts_left(ctx, job)
-        guards.clean_text(ctx, a.contract, "contract", guards.CONTRACT_CAP)
-        allowed = guards.allowed_globs(a.allowed_paths)
-        if job.status in ("failed", "blocked"):
-            raise guards.GuardError(f"job is {job.status}; use retry (or mark_blocked)")
-        crew, floor = guards.crew_for_hit(ctx, job, cast(CrewName, a.crew))
-        try:
-            queued = enqueue_capo(
-                ctx.conn, ctx.settings, ctx.registry, job.id, crew, actor=ctx.actor
-            )
-        except DispatchError as exc:
-            raise guards.GuardError(str(exc)) from exc
-        session = _resumable_session(ctx, resume_from, queued.crew)
-        contract = a.contract
-        if not session:  # a fresh Capo gets the closest past changes (§12); a resumed one has them
-            examples = oldjobs.for_contract(ctx, job.title, job.description or "")
-            if examples and examples not in contract:
-                contract = f"{contract}\n\n{examples}"
-        set_brief(ctx.settings, queued.hit_id, contract, allowed, resume_session=session)
-        hit_id = queued.hit_id
+        # A tick from before D-043 paused here; its result arrives as the resume value.
+        result: dict[str, Any] = interrupt({"kind": "capo", "hit": p["hit"]})
         with transaction(ctx.conn):
-            set_pending(
-                ctx,
-                {
-                    "kind": "capo",
-                    "call": ctx.current_call_id,
-                    "hit": hit_id,
-                    "job": job.id,
-                    "floor": floor,
-                },
-            )
-    result: dict[str, Any] = interrupt({"kind": "capo", "hit": hit_id})
-    with transaction(ctx.conn):
-        clear_pending(ctx)
-    return as_text(result)
+            clear_pending(ctx)
+        return as_text(result)
+    job = guards.own_job(ctx, a.job_id)
+    guards.attempts_left(ctx, job)
+    guards.may_start(ctx, job)
+    busy = ctx.conn.execute(
+        "SELECT id FROM hits WHERE job_id = ? AND role = 'capo' "
+        "AND status IN ('queued', 'running')",
+        (job.id,),
+    ).fetchone()
+    if busy is not None:
+        raise guards.GuardError(f"#{job.seq} already has a Capo ({busy['id']}); wait for it")
+    guards.clean_text(ctx, a.contract, "contract", guards.CONTRACT_CAP)
+    allowed = guards.allowed_globs(a.allowed_paths)
+    if job.status in ("failed", "blocked"):
+        raise guards.GuardError(f"job is {job.status}; use retry (or mark_blocked)")
+    crew, floor = guards.crew_for_hit(ctx, job, cast(CrewName, a.crew))
+    try:
+        queued = enqueue_capo(ctx.conn, ctx.settings, ctx.registry, job.id, crew, actor=ctx.actor)
+    except DispatchError as exc:
+        raise guards.GuardError(str(exc)) from exc
+    session = _resumable_session(ctx, resume_from, queued.crew)
+    contract = a.contract
+    if not session:  # a fresh Capo gets the closest past changes (§12); a resumed one has them
+        examples = oldjobs.for_contract(ctx, job.title, job.description or "")
+        if examples and examples not in contract:
+            contract = f"{contract}\n\n{examples}"
+    set_brief(ctx.settings, queued.hit_id, contract, allowed, resume_session=session)
+    lane = "starts now" if queued.crew == "claude" else "queued for the local crew"
+    return (
+        f"Capo {queued.hit_id} sent for #{job.seq} ({queued.crew} crew, floor {floor}; {lane}). "
+        "Carry on with other jobs: its result is reviewed at a later muster."
+    )
 
 
 class Retry(BaseModel):

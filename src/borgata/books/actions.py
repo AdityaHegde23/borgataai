@@ -30,7 +30,7 @@ import structlog
 from borgata import branches, gitident
 from borgata.books import state
 from borgata.clock import now_iso
-from borgata.db import family, ledger, whispers
+from borgata.db import chains, family, ledger, whispers
 from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
 from borgata.db.tx import transaction
@@ -256,6 +256,7 @@ def add_job(
     priority: int,
     critical: bool,
     target_branch: str = "",
+    depends_on: list[str] | None = None,
 ) -> Job:
     title = title.strip()
     target_branch = target_branch.strip()
@@ -279,6 +280,10 @@ def add_job(
             critical=critical,
             target_branch=target_branch or None,
         )
+        try:
+            chains.add_deps(conn, job.id, racket_id, [d for d in depends_on or [] if d])
+        except chains.ChainError as exc:
+            raise BooksError(str(exc)) from exc
         ledger.write(conn, ACTOR, "job_added", racket_id=racket_id, job_id=job.id)
         whispers.add(conn, "job_added", racket_id=racket_id, job_id=job.id)
     return job
@@ -533,6 +538,28 @@ def delete_job(conn: sqlite3.Connection, racket_id: str, job_id: str) -> None:
         ledger.write(conn, ACTOR, "job_deleted", racket_id=racket_id, job_id=job_id, detail=detail)
         whispers.add(conn, "job_deleted", racket_id=racket_id, job_id=job_id)
     log.info("books_job_deleted", racket=racket_id, job=job_id, **detail)
+
+
+def link_job(conn: sqlite3.Connection, racket_id: str, job_id: str, depends_on: str) -> None:
+    """Don makes a task wait for another (D-043)."""
+    with transaction(conn):
+        _live_racket(conn, racket_id)
+        job = jobs_repo.get(conn, job_id)
+        if job is None or job.racket_id != racket_id:
+            raise NotFoundError(f"no job {job_id!r} in {racket_id!r}")
+        try:
+            added = chains.add_deps(conn, job_id, racket_id, [depends_on])
+        except chains.ChainError as exc:
+            raise BooksError(str(exc)) from exc
+        ledger.write(
+            conn,
+            ACTOR,
+            "job_linked",
+            racket_id=racket_id,
+            job_id=job_id,
+            detail={"depends_on": added},
+        )
+        whispers.add(conn, "flag_changed", racket_id=racket_id, payload={"fields": ["chain"]})
 
 
 def send_back_job(conn: sqlite3.Connection, racket_id: str, job_id: str, note: str) -> None:
