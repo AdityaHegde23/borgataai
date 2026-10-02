@@ -79,11 +79,11 @@
     <section><h4>Questions</h4>
       <div class="thread">
         {% for h in history %}
-        <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble">{{ h.question }}</div><div class="when">{{ h.created_at | ts }}</div></div></div>
+        <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble prose">{{ h.question | agent }}</div><div class="when">{{ h.created_at | ts }}</div></div></div>
         <div class="msg you"><div class="bubble">{{ h.answer }}</div><div class="when">{{ h.answered_at | ts }}</div></div>
         {% endfor %}
         {% for s in open_sitdowns %}
-        <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble">{{ s.question }}</div><div class="when">{{ s.created_at | ts }} · waiting for you</div></div></div>
+        <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble prose">{{ s.question | agent }}</div><div class="when">{{ s.created_at | ts }} · waiting for you</div></div></div>
         {% endfor %}
       </div>
       {% for s in open_sitdowns %}

@@ -516,7 +516,9 @@ TOOLS = [
     ),
     Tool(
         "call_sitdown",
-        "Ask Don a question. wait=true (default) pauses this racket until he answers; "
+        "Ask Don a question, in short markdown: one line of context, then each question on "
+        "its own numbered line; options are short labels. wait=true (default) pauses this "
+        "racket until he answers; "
         "wait=false asks and carries on, and his answer shows up in a later muster. "
         "One open question per job: batch several as a numbered list.",
         CallSitdown,
