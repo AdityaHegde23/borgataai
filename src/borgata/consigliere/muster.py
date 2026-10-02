@@ -7,6 +7,7 @@ jobs, recent hits, Underboss orders, PR feedback and the dossier's index.
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 from borgata.clock import now_iso
 from borgata.consigliere import oldjobs
@@ -163,7 +164,19 @@ def _open_review(ctx: TickContext, job: Job, result: dict[str, object]) -> str:
             ctx, actions.OpenPr(job_id=job.id, title=job.title[:120], body=body[:8000])
         )
     except guards.GuardError as exc:
-        return f"vetting passed, but the review didn't open ({exc}); try open_pr"
+        if "rebasing it conflicts" not in str(exc):
+            return f"vetting passed, but the review didn't open ({exc}); try open_pr"
+        # Work merged meanwhile conflicts with this branch: back to a Capo, in code.
+        try:
+            sent = actions.retry(
+                ctx,
+                actions.Retry(
+                    job_id=job.id, feedback=str(exc), crew=cast(Any, job.crew_used or "local")
+                ),
+            )
+        except guards.GuardError as again:
+            return f"behind its base with conflicts, and couldn't be retried: {again}"
+        return f"behind its base with conflicts; sent back to a Capo to rebase. {sent}"
 
 
 def _has_capo(ctx: TickContext, job_id: str) -> bool:

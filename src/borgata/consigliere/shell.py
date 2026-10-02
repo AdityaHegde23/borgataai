@@ -30,12 +30,19 @@ from borgata.db import kickups, ledger
 from borgata.db.tx import transaction
 from borgata.dossier import DossierError
 
-__all__ = ["TickState", "build_graph"]
+__all__ = ["TickState", "build_graph", "make_spec"]
 
 
 def build_graph(
     ctx: TickContext, model: Runnable[Any, Any] | None, checkpointer: BaseCheckpointSaver[Any]
 ) -> Any:
+    return build_shell(make_spec(ctx), model, checkpointer)
+
+
+def make_spec(ctx: TickContext) -> ShellSpec:
+    """Everything a tick is made of, whichever loop drives it (LangGraph, or Claude Code
+    through `borgata.agent_mcp`, D-049)."""
+
     def set_call_id(call_id: str) -> None:
         ctx.current_call_id = call_id
 
@@ -55,7 +62,7 @@ def build_graph(
         start_in_fallback=ctx.fallback,
         news=lambda: _capo_news(ctx),
     )
-    return build_shell(spec, model, checkpointer)
+    return spec
 
 
 def _capo_news(ctx: TickContext) -> str:

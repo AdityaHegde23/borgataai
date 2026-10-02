@@ -33,6 +33,7 @@ class TickContext:
     jobs_created: int = 0
     current_call_id: str = ""
     fallback: bool = False
+    no_pause: bool = False  # on Claude Code nothing can wait mid-session (D-049)
     _dossier: DossierTools | None = None
 
     @property
