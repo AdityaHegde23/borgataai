@@ -269,3 +269,8 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 - **Local time:** every time shown is in the machine's local time zone (Don's laptop), and "today" is his local day. Storage stays ISO-8601 UTC.
 **Why:** Don: local felt drastically slower than it should; asked for a help popup and local times.
 **Undo:** `LocalCrewSettings.num_ctx`/`*_think`, `keys.py`, `_help.html`, `fmt_ts`.
+
+### D-048 · 2026-10-02 · Vetted work opens its review in code; 12-hour clock; golden orb
+**Decision:** when a finished Capo hit passes vetting, the review (local) or PR (git host) is opened right away in code, with the task title and the Capo's summary, instead of waiting for the Consigliere's next `open_pr` (a long or interrupted tick could leave a vetted task sitting in "vetting"); auto-merge (D-042) follows from there. Times show on a 12-hour clock in local time. The logo's ring is gold.
+**Why:** Don: #8 had passed vetting and then sat with nothing happening; prefers a 12-hour clock and a golden ring.
+**Undo:** `muster._open_review`; `fmt_ts`; the orb gradient in `books.css` and `logo.svg`.

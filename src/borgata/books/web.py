@@ -64,7 +64,7 @@ def editor_link(settings: Settings, path: Path | str) -> str:
 
 def fmt_ts(value: str | None) -> str:
     """A stored UTC time in this machine's local time zone (Don's laptop, D-047):
-    2026-09-24T07:00:00.000Z -> 2026-09-24 00:00 PDT. Storage stays ISO-8601 UTC."""
+    2026-09-24T07:00:00.000Z -> 2026-09-24 12:00 AM PDT. Storage stays ISO-8601 UTC."""
     if not value:
         return "–"
     try:
@@ -74,7 +74,9 @@ def fmt_ts(value: str | None) -> str:
     if then.tzinfo is None:
         then = then.replace(tzinfo=UTC)
     local = then.astimezone()
-    return f"{local:%Y-%m-%d %H:%M} {local.tzname() or ''}".rstrip()
+    hour = local.hour % 12 or 12  # 12-hour clock (Don's choice)
+    clock = f"{hour}:{local:%M} {'AM' if local.hour < 12 else 'PM'}"
+    return f"{local:%Y-%m-%d} {clock} {local.tzname() or ''}".rstrip()
 
 
 def fmt_duration(seconds: float | None) -> str:

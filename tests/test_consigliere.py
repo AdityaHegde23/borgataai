@@ -91,7 +91,7 @@ def test_job_to_capo_to_vetting_to_pr(family: Family) -> None:
     assert out.status == "finished"
     # The agent saw the Capo result at muster, with vetting run by code, not by itself.
     brief = str(second.seen[0][1].content)
-    assert capo_hit in brief and "vetting passed" in brief
+    assert capo_hit in brief and "vetting passed; opened" in brief  # D-048: no agent step
     assert job_status(family, job.id) == "in_review"
     assert FakeFront.opened and FakeFront.opened[0]["branch"] == f"agent/{job.id}"
     actions = {r["action"] for r in family.db.execute("SELECT action FROM ledger")}
@@ -210,6 +210,8 @@ def test_no_pr_if_the_branch_moved_after_vetting(family: Family) -> None:
     hit = hits_repo.get(family.db, hit_id)
     assert hit is not None and hit.turf_path
     git = ["git", "-C", hit.turf_path, "-c", "user.name=x", "-c", "user.email=x@x"]
+    assert job_status(family, job.id) == "in_review"  # D-048: opened in code after vetting
+    family.db.execute("UPDATE jobs SET status = 'vetting' WHERE id = ?", (job.id,))
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "feat: sneaky"], check=True)
     model = Script(call("open_pr", job_id=job.id, title="x", body="y"))
     tick(family, model)
@@ -332,8 +334,8 @@ def test_garbage_twice_falls_back_to_the_fixed_policy(family: Family) -> None:
         == 1
     )
     run_queued_capo(family)
-    out = tick(family, Script(), fallback=True)  # muster reviews it; vetting passed → PR
-    assert out.status == "finished" and "opened" in out.detail
+    out = tick(family, Script(), fallback=True)  # muster reviews it and opens the PR (D-048)
+    assert out.status == "finished"
     assert job_status(family, job.id) == "in_review"
     kinds = [r["kind"] for r in family.db.execute("SELECT kind FROM kickups")]
     assert "risk" in kinds

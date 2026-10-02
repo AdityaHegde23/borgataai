@@ -188,5 +188,9 @@ def test_help_and_local_times(settings: Settings, make_repo: MakeRepo) -> None:
     page = books.get("/").text
     assert 'id="help"' in page and "How Borgata works" in page and "Consigliere" in page
     local = datetime.fromisoformat("2026-10-02T08:00:00+00:00").astimezone()
-    assert fmt_ts("2026-10-02T08:00:00.000Z").startswith(f"{local:%Y-%m-%d %H:%M}")
+    hour = local.hour % 12 or 12
+    ampm = "AM" if local.hour < 12 else "PM"
+    assert fmt_ts("2026-10-02T08:00:00.000Z").startswith(
+        f"{local:%Y-%m-%d} {hour}:{local:%M} {ampm}"
+    )
     assert fmt_ts(None) == "–"
