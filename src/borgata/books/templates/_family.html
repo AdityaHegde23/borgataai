@@ -18,7 +18,7 @@
         <p class="small muted">Closing it: nothing new starts on Claude. Work that can run locally moves to the local crew; work that needs Claude (P1 rackets, critical or escalated jobs, rackets set to the Claude crew) waits until you reopen. Running hits finish.</p>
       {% else %}
         <p class="small"><strong>Closed{% if detail.get("reason") %}: {{ detail.get("reason") }}{% endif %}.</strong> Nothing new starts on Claude; Claude-only work (P1 rackets, critical or escalated jobs) waits.
-          {% if detail.get("reopen_at") %}Reopens by itself at {{ detail.get("reopen_at") | ts }} UTC.{% else %}Stays closed until you open it.{% endif %}</p>
+          {% if detail.get("reopen_at") %}Reopens by itself at {{ detail.get("reopen_at") | ts }}.{% else %}Stays closed until you open it.{% endif %}</p>
       {% endif %}
       <p class="small muted">Borgata closes it by itself at 95% weekly use or when Claude reports the limit, and reopens it when the window resets.</p>
       <form method="post" action="/family/bank">

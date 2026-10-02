@@ -260,3 +260,12 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Decision:** the animated gradient orb (purple → pink → blue → green ring around a dark glass core, turning slowly) becomes Borgata's logo: the live CSS orb in the sidebar brand, and `static/logo.svg` (a static rendering with a slow SVG spin) as the browser-tab and touch icon.
 **Why:** Don liked it and asked for it as the official logo.
 **Undo:** `_sidebar.html` brand, the icon links in `base.html`.
+
+### D-047 · 2026-10-02 · One local context size; honest crew labels; help; local time
+**Decision:**
+- **Bug fix (local slowness):** the Consigliere asked Ollama for a 32k context, the Underboss for 16k, and Capos used Ollama's 64k default. Context size is a load parameter, so Ollama kept reloading the 18 GB model (and could hold two copies) whenever callers alternated. Every caller now uses `crews.local.num_ctx` (65536, equal to `OLLAMA_CONTEXT_LENGTH`). Thinking is configurable per agent: on for the Consigliere (planning, contracts), off for the Underboss (summaries; measured about 2x faster per step).
+- **Honest labels:** a Consigliere set to the Claude crew needs an Anthropic API key in the Keychain; without one it runs locally. The hit row now says so (crew local, the local model), and Settings shows a warning with the command to add the key.
+- **Help:** a "?" in the top bar opens "How Borgata works": who's who, a task's life, what needs Don, the controls.
+- **Local time:** every time shown is in the machine's local time zone (Don's laptop), and "today" is his local day. Storage stays ISO-8601 UTC.
+**Why:** Don: local felt drastically slower than it should; asked for a help popup and local times.
+**Undo:** `LocalCrewSettings.num_ctx`/`*_think`, `keys.py`, `_help.html`, `fmt_ts`.

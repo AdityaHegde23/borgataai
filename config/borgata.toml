@@ -25,6 +25,9 @@ search_limit = 8
 [crews.local]                      # Capo hits on Qwen through Ollama's Anthropic endpoint
 model = "qwen3.8:27b"
 ollama_url = "http://localhost:11434"
+num_ctx = 65536                    # = Ollama's OLLAMA_CONTEXT_LENGTH; a mismatch reloads the model
+consigliere_think = true
+underboss_think = false
 
 [crews.claude]                     # Capo hits on Claude with Claude Code's own auth
 model = "opus"

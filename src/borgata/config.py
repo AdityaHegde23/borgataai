@@ -38,6 +38,11 @@ class DossierSettings(BaseModel):
 class LocalCrewSettings(BaseModel):
     model: str = "qwen3.8:27b"
     ollama_url: str = "http://localhost:11434"
+    # One context size for every caller, equal to Ollama's OLLAMA_CONTEXT_LENGTH: a request
+    # with a different num_ctx makes Ollama reload the model (D-047).
+    num_ctx: int = 65536
+    consigliere_think: bool = True  # planning and contracts benefit from thinking
+    underboss_think: bool = False  # summaries don't; it roughly halves each step
 
 
 class ClaudeCrewSettings(BaseModel):

@@ -185,7 +185,8 @@
         </select></div>
       </div>
       <div class="setting">
-        <div class="what"><strong>Consigliere crew</strong><p>The model that plans and reviews for this racket. <em>claude</em> needs an Anthropic API key in the Keychain; otherwise it runs locally.</p></div>
+        <div class="what"><strong>Consigliere crew</strong><p>The model that plans and reviews for this racket. <em>claude</em> needs an Anthropic API key in the Keychain; otherwise it runs locally.</p>
+          {% if racket.consigliere_crew == "claude" and not has_api_key %}<p class="warn-text">No Anthropic API key in the Keychain, so this Consigliere is running on the local crew. Add one with: <span class="mono">security add-generic-password -s borgata -a anthropic_api_key -w</span></p>{% endif %}</div>
         <div class="how"><select name="consigliere_crew" aria-label="Consigliere crew">
           {% for c in ["local", "claude"] %}<option{% if c == racket.consigliere_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
         </select></div>

@@ -10,7 +10,7 @@
       <strong><span class="seq">#{{ j.seq }}</span> {{ j.title }}</strong>
       <div class="m">
         <span class="status s-{{ j.status }}">{{ j.status | replace("_", " ") }}</span>
-        {% if j.status_at %}<span title="since {{ j.status_at | ts }} UTC">for {{ j.status_at | since }}</span>{% endif %}
+        {% if j.status_at %}<span title="since {{ j.status_at | ts }}">for {{ j.status_at | since }}</span>{% endif %}
         <span>p{{ j.priority }}</span>
         {% if j.critical %}<span class="badge alert">critical</span>{% endif %}
         <span>{{ "added by you" if j.source == "don" else "added by the Consigliere" }}</span>

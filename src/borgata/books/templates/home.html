@@ -49,7 +49,7 @@
     <section class="panel word glass">
       <div class="agent-head">
         <div class="orb" aria-hidden="true"></div>
-        <div><strong>The Underboss</strong><div class="muted small">Morning Word{% if family.morning_word %} · {{ family.morning_word.at | ts }} UTC{% endif %}</div></div>
+        <div><strong>The Underboss</strong><div class="muted small">Morning Word{% if family.morning_word %} · {{ family.morning_word.at | ts }}{% endif %}</div></div>
       </div>
       {% if family.morning_word %}
         <div class="bubble prose" data-typewriter="word-{{ family.morning_word.at }}">{{ family.morning_word.text | md }}</div>
