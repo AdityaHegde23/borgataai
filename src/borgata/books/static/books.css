@@ -37,6 +37,7 @@
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
   --ring: 0 0 0 3px rgba(139, 123, 255, 0.35);
+  --gold: #e8b84a;
   --sidebar: 248px;
   --topbar: 56px;
   color-scheme: dark;
@@ -582,12 +583,12 @@ h1 svg.i, h2 svg.i { width: 18px; height: 18px; margin-right: 4px; color: var(--
 
 /* the agent orb */
 .orb { flex: none; width: 36px; height: 36px; border-radius: 50%; position: relative;
-  background: conic-gradient(from 0deg, #8b7bff, #e06bff, #4ea8ff, #3ecf8e, #8b7bff);
-  animation: spin 9s linear infinite; box-shadow: 0 0 22px rgba(139, 123, 255, 0.45); }
+  background: conic-gradient(from 0deg, #fff1c1, #f2c95b, #c8902a, #8a5a12, #d9a441, #ffe6a0, #fff1c1);
+  animation: spin 9s linear infinite; box-shadow: 0 0 22px rgba(232, 184, 74, 0.45); }
 .orb::after { content: ""; position: absolute; inset: 3px; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 42%), radial-gradient(circle, #1a1530, #0c0b14); }
-:root[data-theme="light"] .orb::after { background: radial-gradient(circle at 35% 30%, #fff, transparent 45%), radial-gradient(circle, #efeaff, #d9d0ff); }
-.orb.sm { width: 24px; height: 24px; box-shadow: 0 0 12px rgba(139, 123, 255, 0.35); }
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 42%), radial-gradient(circle, #1c1710, #0b0906); }
+:root[data-theme="light"] .orb::after { background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.5), transparent 45%), radial-gradient(circle, #2a2216, #120e08); }
+.orb.sm { width: 24px; height: 24px; box-shadow: 0 0 12px rgba(232, 184, 74, 0.35); }
 .orb.lg { width: 64px; height: 64px; margin-bottom: 14px; }
 .orb.thinking { animation-duration: 1.4s; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -726,8 +727,12 @@ select[multiple] { height: auto; padding: 4px; }
 .warn-text { color: var(--warn); font-size: 12.5px; margin-top: 6px; }
 
 /* ---------- help (D-047) ---------- */
-.help-btn { width: 32px; height: 32px; padding: 0; border-radius: 50%; font-weight: 700; font-size: 15px;
-  border: 1px solid var(--line-2) !important; }
+.topbar .help-btn {
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line-2); background: var(--surface-2);
+  color: var(--text-2); font: 600 13px/1 var(--font); text-align: center;
+}
+.topbar .help-btn:hover { color: var(--text); border-color: color-mix(in srgb, var(--gold, var(--accent)) 50%, transparent); }
 .help .dbody { overflow-y: auto; max-height: calc(100vh - 140px); gap: 4px; }
 .help h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .gloss { display: grid; grid-template-columns: 120px 1fr; gap: 6px 14px; margin: 0; }

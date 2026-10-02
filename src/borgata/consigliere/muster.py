@@ -18,6 +18,7 @@ from borgata.db import chains, family
 from borgata.db import jobs as jobs_repo
 from borgata.db.sitdowns import NO_WAIT_THREAD
 from borgata.db.tx import transaction
+from borgata.models import Job
 
 INDEX_CAP = 3000
 MAX_JOBS = 30
@@ -134,16 +135,31 @@ def review_finished(ctx: TickContext) -> list[str]:
         job = jobs_repo.get(ctx.conn, str(result["job"]))
         seq = f"#{job.seq}" if job else result["job"]
         vetting = result.get("vetting") or {}
-        verdict = (
-            "vetting passed: open_pr"
-            if vetting.get("passed")
-            else f"not passed ({(result.get('escalation') or {}).get('next', 'retry')})"
-        )
+        if vetting.get("passed") and job is not None:
+            verdict = _open_review(ctx, job, result)
+        else:
+            verdict = f"not passed ({(result.get('escalation') or {}).get('next', 'retry')})"
         out.append(
             f"{seq} {result['job']} hit {hit_id} {result['status']}: {verdict}. "
             f"{(result.get('summary') or '')[:200]}"
         )
     return out
+
+
+def _open_review(ctx: TickContext, job: Job, result: dict[str, object]) -> str:
+    """Vetting passed: open the review/PR in code right away (D-048), with the job title and
+    the Capo's summary, instead of waiting for the agent to call open_pr."""
+    from borgata.consigliere import guards
+    from borgata.consigliere.tools import actions
+
+    summary = str(result.get("summary") or "").strip()
+    body = (f"{summary}\n\n" if summary else "") + f"Borgata job #{job.seq} (`{job.id}`)."
+    try:
+        return "vetting passed; " + actions.open_pr(
+            ctx, actions.OpenPr(job_id=job.id, title=job.title[:120], body=body[:8000])
+        )
+    except guards.GuardError as exc:
+        return f"vetting passed, but the review didn't open ({exc}); try open_pr"
 
 
 def _has_capo(ctx: TickContext, job_id: str) -> bool:
