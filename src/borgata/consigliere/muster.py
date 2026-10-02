@@ -12,7 +12,7 @@ from borgata.clock import now_iso
 from borgata.consigliere import oldjobs
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.guards import is_clean_safe
-from borgata.consigliere.review import review_hit
+from borgata.consigliere.review import latest_vetting, review_hit
 from borgata.consigliere.tools.base import pending
 from borgata.db import chains, family
 from borgata.db import jobs as jobs_repo
@@ -143,6 +143,10 @@ def review_finished(ctx: TickContext) -> list[str]:
             f"{seq} {result['job']} hit {hit_id} {result['status']}: {verdict}. "
             f"{(result.get('summary') or '')[:200]}"
         )
+    # Catch-all: a job left in vetting with a passed vetting (e.g. reviewed before D-048).
+    for job in jobs_repo.list_for_racket(ctx.conn, ctx.racket.id, "vetting"):
+        if (latest_vetting(ctx, job.id) or {}).get("passed"):
+            out.append(f"#{job.seq} {job.id}: {_open_review(ctx, job, {})}")
     return out
 
 
