@@ -2,7 +2,7 @@
 {% set path = at if at is defined and at else request.url.path %}
 <aside class="sidebar" id="sidebar"
        hx-get="/fragments/sidebar?at={{ path | urlencode }}" hx-trigger="sse:ledger" hx-swap="outerHTML">
-  <a class="brand" href="/"><span class="logo">B</span><span><strong>Borgata</strong><br><span>the Books</span></span></a>
+  <a class="brand" href="/"><span class="orb brand-orb" aria-hidden="true"></span><span><strong>Borgata</strong><br><span>the Books</span></span></a>
   <nav class="nav">
     <a href="/"{% if path == "/" %} class="on"{% endif %}>{{ icon("home") }}<span class="name">Home</span>
       <span class="pips">
