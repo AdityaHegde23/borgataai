@@ -32,6 +32,7 @@ from borgata.consigliere.shell import build_graph
 from borgata.consigliere.tools.base import pending
 from borgata.db import family, ledger
 from borgata.db import hits as hits_repo
+from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.connection import connect
@@ -43,6 +44,10 @@ logger = structlog.get_logger(__name__)
 RUNNER_PID = "runner.pid"
 TICK_SECONDS = 15 * 60
 TICK_TOKENS = 400_000
+DISMISSED = (
+    "(Don dismissed this question without answering: don't ask it again. Decide what you "
+    "can yourself, or wait for him to add a task)"
+)
 CHECKPOINTS = "checkpoints.db"  # in the racket's .borgata/local/ (D-037)
 
 
@@ -109,8 +114,13 @@ def _drive(ctx: TickContext, graph: Any, config: dict[str, Any]) -> TickOutcome:
             out = graph.invoke(Command(resume=review_hit(ctx, p["hit"])), config)
         elif p and p.get("kind") == "sitdown":
             sd = sitdowns_repo.get(ctx.conn, p["sitdown"])
-            if sd is not None and sd.status == "cancelled":  # Don deleted the task
-                answer = "(Don deleted this task; drop it and don't recreate it)"
+            if sd is not None and sd.status == "cancelled":  # deleted task or dismissed question
+                job = jobs_repo.get(ctx.conn, sd.job_id) if sd.job_id else None
+                answer = (
+                    "(Don deleted this task; drop it and don't recreate it)"
+                    if job is not None and job.status == "cancelled"
+                    else DISMISSED
+                )
                 out = graph.invoke(Command(resume=answer), config)
             elif sd is None or sd.status != "answered":
                 return TickOutcome("waiting", f"sit-down {p['sitdown']} not answered yet")

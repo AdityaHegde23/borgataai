@@ -288,6 +288,28 @@ def answer_sitdown(conn: sqlite3.Connection, racket_id: str, sitdown_id: str, an
         whispers.add(conn, "sitdown_answered", racket_id=racket_id, job_id=job_id, payload=detail)
 
 
+def dismiss_sitdown(conn: sqlite3.Connection, racket_id: str, sitdown_id: str) -> None:
+    """Don waves a question away without answering (D-039). A tick waiting on it resumes,
+    and the Consigliere is told once not to ask it again."""
+    with transaction(conn):
+        row = conn.execute(
+            "SELECT job_id FROM sitdowns WHERE id = ? AND racket_id = ? AND status = 'open'",
+            (sitdown_id, racket_id),
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(f"no open sit-down {sitdown_id!r} for racket {racket_id!r}")
+        conn.execute(
+            "UPDATE sitdowns SET status = 'cancelled', answered_at = ? WHERE id = ?",
+            (now_iso(), sitdown_id),
+        )
+        detail = {"sitdown": sitdown_id}
+        job_id = row["job_id"]
+        ledger.write(
+            conn, ACTOR, "sitdown_dismissed", racket_id=racket_id, job_id=job_id, detail=detail
+        )
+        whispers.add(conn, "sitdown_dismissed", racket_id=racket_id, job_id=job_id, payload=detail)
+
+
 def kill_hit(conn: sqlite3.Connection, hit_id: str) -> None:
     """Ask the engine to kill a running or queued hit."""
     with transaction(conn):

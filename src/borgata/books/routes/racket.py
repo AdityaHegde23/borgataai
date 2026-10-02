@@ -221,6 +221,13 @@ def add_job(
     return back(f"/r/{racket_id}?ok={quote('Task added')}#board")
 
 
+@router.post("/sitdowns/{sitdown_id}/dismiss")
+def dismiss_sitdown(request: Request, racket_id: str, sitdown_id: str) -> Response:
+    with db(request) as conn:
+        actions.dismiss_sitdown(conn, racket_id, sitdown_id)
+    return back(f"/r/{racket_id}?ok={quote('Question dismissed')}#sitdowns")
+
+
 @router.post("/sitdowns/{sitdown_id}/answer")
 def answer_sitdown(
     request: Request, racket_id: str, sitdown_id: str, answer: Annotated[str, Form()]

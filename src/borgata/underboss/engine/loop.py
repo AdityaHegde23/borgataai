@@ -68,6 +68,7 @@ RUNNER_GRACE_S = 120  # a claimed hit may take this long to write its runner pid
 WAKE_TYPES = frozenset(
     {
         "job_deleted",
+        "sitdown_dismissed",
         "pr_merged",
         "pr_rejected",
         "pr_changes_requested",

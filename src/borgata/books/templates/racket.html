@@ -136,7 +136,10 @@
             </div>
           {% endif %}
           <textarea name="answer" rows="3" required placeholder="Your answer"></textarea>
-          <div class="row"><span class="spacer"></span><button class="primary">Answer</button></div>
+          <div class="row">
+            <button class="ghost" formaction="/r/{{ racket.id }}/sitdowns/{{ s.id }}/dismiss" formnovalidate
+                    onclick="return confirm('Dismiss this question without answering? The Consigliere won\'t ask it again.')">Dismiss</button>
+            <span class="spacer"></span><button class="primary">Answer</button></div>
         </form>
       </div>
     {% else %}

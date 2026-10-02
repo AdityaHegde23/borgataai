@@ -34,6 +34,10 @@ def brief(ctx: TickContext) -> str:
     if answers:
         lines += ["Don answered your questions (update the wiki and jobs to match):"]
         lines += [f"- {a['question'][:300]}\n  Don: {a['answer']}" for a in answers] + [""]
+    dismissed = take_dismissed(ctx)
+    if dismissed:
+        lines += ["Don dismissed these questions without answering. Don't ask them again:"]
+        lines += [f"- {q[:300]}" for q in dismissed] + [""]
     orders = take_orders(ctx)
     if orders:
         lines += ["Orders from the Underboss (follow them within your rules):"]
@@ -92,6 +96,20 @@ def take_answers(ctx: TickContext) -> list[dict[str, str]]:
             ctx.dossier.set_fact(f"sitdown:{a['id']}", {"answer": "(withheld: failed Omertà)"})
             a["answer"] = "(withheld: it looked like a secret)"
     return fresh
+
+
+def take_dismissed(ctx: TickContext) -> list[str]:
+    """Questions Don waved away (D-039), told once. Deleted tasks' questions aren't."""
+    rows = ctx.conn.execute(
+        "SELECT s.id, s.question FROM sitdowns s LEFT JOIN jobs j ON j.id = s.job_id "
+        "WHERE s.racket_id = ? AND s.status = 'cancelled' AND s.thread_id = ? "
+        "AND (j.id IS NULL OR j.status != 'cancelled') ORDER BY s.answered_at",
+        (ctx.racket.id, NO_WAIT_THREAD),
+    ).fetchall()
+    fresh = [r for r in rows if ctx.dossier.read_fact(f"sitdown:{r['id']}") is None]
+    for r in fresh:
+        ctx.dossier.set_fact(f"sitdown:{r['id']}", {"dismissed": True})
+    return [r["question"] for r in fresh]
 
 
 def take_orders(ctx: TickContext) -> list[dict[str, str]]:
