@@ -457,3 +457,37 @@ def local_review_decision(
             )
             ledger.write(conn, ACTOR, "pr_sent_back", racket_id=racket_id, job_id=job_id)
             whispers.add(conn, "pr_rejected", racket_id=racket_id, job_id=job_id)
+
+
+def delete_job(conn: sqlite3.Connection, racket_id: str, job_id: str) -> None:
+    """Don deletes a task from the board, at any step. The row stays (cancelled, hidden) so
+    the ledger and hits keep their history; its running hits are stopped, its open
+    sit-downs closed, and nothing can bring it back (migration 010)."""
+    with transaction(conn):
+        _live_racket(conn, racket_id)
+        job = jobs_repo.get(conn, job_id)
+        if job is None or job.racket_id != racket_id:
+            raise NotFoundError(f"no job {job_id!r} in {racket_id!r}")
+        if job.status == "cancelled":
+            return
+        jobs_repo.set_status(conn, job_id, "cancelled")
+        closed = conn.execute(
+            "UPDATE sitdowns SET status = 'cancelled', answered_at = ? "
+            "WHERE job_id = ? AND status = 'open'",
+            (now_iso(), job_id),
+        ).rowcount
+        hits = [
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM hits WHERE job_id = ? AND status IN ('running', 'queued')",
+                (job_id,),
+            )
+        ]
+        for hit_id in hits:
+            whispers.add(
+                conn, "kill_hit", racket_id=racket_id, job_id=job_id, payload={"hit": hit_id}
+            )
+        detail = {"from": job.status, "hits_stopped": len(hits), "sitdowns_closed": closed}
+        ledger.write(conn, ACTOR, "job_deleted", racket_id=racket_id, job_id=job_id, detail=detail)
+        whispers.add(conn, "job_deleted", racket_id=racket_id, job_id=job_id)
+    log.info("books_job_deleted", racket=racket_id, job=job_id, **detail)

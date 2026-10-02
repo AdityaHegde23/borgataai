@@ -203,3 +203,11 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Why:** Don: "anything related or needed within a racket needs to be maintained in the racket folder… similar to how we have .claude", and racket material shouldn't sit in Borgata's own repo.
 **Trade-off:** `git clean -x` in the racket deletes its dossier; backup stays open (#28).
 **Undo:** `dossier/store.py`, `store.racket_dir`, migration 009, `data_dir` in `config/borgata.toml`.
+
+### D-038 · 2026-10-02 · Delete tasks; sit-down history; onboarding runs by itself
+**Decision:**
+- **Delete a task at any step** (× on each board card, with a confirm). The job becomes `cancelled` and leaves the board; its running or queued hits are stopped (`kill_hit` whispers), its open sit-downs are closed, a tick waiting on one resumes with "Don deleted this task", and the Consigliere's tools refuse the job. A trigger (migration 010) makes `cancelled` final, so a late writer (a hit ending, a PR poll) can't revive it. The row stays for the ledger and hit history. An open PR on a git host is left for Don to close.
+- **Sit-down history:** a sit-down on a job shows the earlier answered sit-downs on that job (question and Don's answer) as a thread above the new question, plus the task's title.
+- **Onboarding is automatic.** The onboarding job is off the board; a banner shows "Learning this racket…" while it runs. Its brief says to build the wiki from what exists, write unknowns on a `questions` page, and ask Don only questions that truly need him, in one batched sit-down — never what the project is for or what to build first. In code, an onboarding sit-down never pauses the racket (`call_sitdown` forces `wait=false` for it): the Consigliere carries on, and Don's answer is delivered once in a later muster ("Don answered your questions"). Any Consigliere can now ask with `wait=false`.
+**Why:** Don: see the previous conversation on the same task; delete a task from the board at any step; onboarding should be automatic, with a sit-down only if there are real questions.
+**Undo:** `books/actions.delete_job`, migration 010, `queries.sitdown_history`, `call_sitdown(wait=)`, `muster.take_answers`.

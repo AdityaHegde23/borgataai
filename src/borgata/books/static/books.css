@@ -666,3 +666,16 @@ h1 svg.i, h2 svg.i { width: 18px; height: 18px; margin-right: 4px; color: var(--
 .pop-body .choice { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
 @media (max-width: 640px) { .pop-body { position: fixed; left: 16px; right: 16px; width: auto; top: 60px; } }
 .bubble.prose li > p { margin: 0; } .bubble.prose li + li { margin-top: 2px; }
+
+/* ---------- board: delete + onboarding banner ---------- */
+.kcard .t { display: flex; gap: 6px; align-items: flex-start; }
+.kcard .del { margin-left: auto; width: 22px; height: 22px; padding: 0; flex: none; opacity: 0; color: var(--muted); font-size: 16px; line-height: 1; }
+.kcard:hover .del, .kcard .del:focus-visible { opacity: 1; }
+.kcard .del:hover { color: var(--bad); background: var(--bad-soft); }
+@media (hover: none) { .kcard .del { opacity: 0.7; } }
+.learning { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: var(--r-lg);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  background: linear-gradient(90deg, var(--accent-soft), transparent 70%); }
+.learning.asks { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: linear-gradient(90deg, var(--warn-soft), transparent 70%); }
+.learning strong { display: block; font-size: 13.5px; }
+.sitdown .history { margin: 4px 0 10px; } .sitdown .history .thread { max-height: 320px; padding-top: 8px; }

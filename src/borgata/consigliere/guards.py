@@ -35,6 +35,8 @@ def own_job(ctx: TickContext, job_id: str) -> Job:
     job = jobs_repo.get(ctx.conn, job_id)
     if job is None or job.racket_id != ctx.racket.id:
         raise GuardError(f"no job {job_id!r} in this racket")
+    if job.status == "cancelled":
+        raise GuardError(f"Don deleted job {job_id!r}: leave it alone and don't recreate it")
     return job
 
 

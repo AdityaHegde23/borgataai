@@ -67,6 +67,7 @@ RUNNER_GRACE_S = 120  # a claimed hit may take this long to write its runner pid
 # the Consigliere that sent it would loop.)
 WAKE_TYPES = frozenset(
     {
+        "job_deleted",
         "pr_merged",
         "pr_rejected",
         "pr_changes_requested",

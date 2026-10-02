@@ -53,6 +53,9 @@ class Sitdown:
     options: list[str]
     urgency: str
     created_at: str
+    job_title: str | None = None
+    # Earlier sit-downs on the same job, oldest first: what was asked and what Don said.
+    history: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -166,7 +169,8 @@ def racket_meta(conn: sqlite3.Connection, racket_id: str) -> dict[str, str | Non
 
 def open_sitdowns(conn: sqlite3.Connection, racket_id: str) -> list[Sitdown]:
     rows = conn.execute(
-        "SELECT * FROM sitdowns WHERE racket_id = ? AND status = 'open' ORDER BY created_at",
+        "SELECT s.*, j.title AS job_title FROM sitdowns s LEFT JOIN jobs j ON j.id = s.job_id "
+        "WHERE s.racket_id = ? AND s.status = 'open' ORDER BY s.created_at",
         (racket_id,),
     ).fetchall()
     return [
@@ -178,9 +182,25 @@ def open_sitdowns(conn: sqlite3.Connection, racket_id: str) -> list[Sitdown]:
             options=_options(r["options"]),
             urgency=r["urgency"],
             created_at=r["created_at"],
+            job_title=r["job_title"],
+            history=sitdown_history(conn, r["job_id"], before=r["created_at"]),
         )
         for r in rows
     ]
+
+
+def sitdown_history(
+    conn: sqlite3.Connection, job_id: str | None, *, before: str
+) -> tuple[dict[str, Any], ...]:
+    """The job's earlier answered sit-downs, oldest first (none for racket-wide ones)."""
+    if job_id is None:
+        return ()
+    rows = conn.execute(
+        "SELECT question, answer, created_at, answered_at FROM sitdowns "
+        "WHERE job_id = ? AND status = 'answered' AND created_at < ? ORDER BY created_at",
+        (job_id, before),
+    ).fetchall()
+    return tuple(dict(r) for r in rows)
 
 
 def _options(raw: str | None) -> list[str]:
@@ -294,7 +314,7 @@ def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any
     """The racket's jobs as kanban columns (cancelled jobs are hidden; Done shows the last 20)."""
     rows = conn.execute(
         "SELECT * FROM jobs WHERE racket_id = ? AND status != 'cancelled' "
-        "ORDER BY priority, created_at",
+        f"AND title NOT LIKE '{ONBOARDING_LIKE}' ORDER BY priority, created_at",
         (racket_id,),
     ).fetchall()
     columns = []
@@ -306,6 +326,19 @@ def racket_board(conn: sqlite3.Connection, racket_id: str) -> list[dict[str, Any
             j["local_review"] = bool(j.get("pr_url") and str(j["pr_url"]).startswith("local://"))
         columns.append({"key": key, "title": title, "jobs": jobs})
     return columns
+
+
+ONBOARDING_LIKE = "Onboarding:%"  # the job Borgata creates itself (recruiter.onboarding_job)
+
+
+def onboarding(conn: sqlite3.Connection, racket_id: str) -> dict[str, Any] | None:
+    """The racket's onboarding job, which runs by itself and stays off the board (D-038)."""
+    row = conn.execute(
+        "SELECT id, status FROM jobs WHERE racket_id = ? AND title LIKE ? AND status != "
+        "'cancelled' ORDER BY created_at DESC LIMIT 1",
+        (racket_id, ONBOARDING_LIKE),
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def setup_checklist(

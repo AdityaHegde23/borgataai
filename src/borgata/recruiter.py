@@ -31,7 +31,7 @@ from borgata.manifest import (
     load_manifest,
     problems_of,
 )
-from borgata.models import Racket
+from borgata.models import Job, Racket
 from borgata.plugins.registry import Registry
 
 ACTOR = "recruiter"
@@ -181,17 +181,25 @@ def enlist(
 
 
 ONBOARDING_TITLE = "Onboarding: learn this racket and build its wiki"
-ONBOARDING_BRIEF = """Survey the repo (read_repo, grep_repo) and every document in raw/ (list_raw,
-read_raw). If the repo is new or nearly empty, don't invent anything: build `context` and
-`questions` pages from raw/ alone and call_sitdown asking Don what the project is for, who it
-serves and what to build first.
+ONBOARDING_BRIEF = """Learn this racket by yourself and build its wiki. Don doesn't need to do
+anything for this job.
 
-Otherwise build the first wiki pages with update_page: `context` (what the racket is for:
-business, users, goals, constraints), `architecture` (main parts and how they fit), `glossary`
-(domain terms), plus one page per important module or flow. Cite sources on every page. List
-open questions on a `questions` page, and call_sitdown for any Don must answer before real
-work starts. No Capo is needed for this job; mark it done by kicking up `done` when the wiki
-covers the racket."""
+1. Survey the repo (read_repo, grep_repo) and every document in raw/ (list_raw, read_raw).
+2. Write what you found with update_page: `context` (what the racket is for: business, users,
+   goals, constraints), `architecture` (main parts and how they fit), `glossary` (domain
+   terms), plus one page per important module or flow. Cite sources on every page. If the
+   repo is new or nearly empty, write only what the files say; don't invent anything.
+3. Put anything you couldn't work out on a `questions` page.
+4. Only if some of those questions really need Don (a fact no file tells you, that changes
+   how work should be done), ask them in ONE call_sitdown: a short numbered list, with
+   job_id set to this job. It doesn't pause you. Never ask what the project is for, who it
+   serves or what to build first: Don adds tasks himself when he is ready.
+5. Kick up `done` for this job when the wiki covers what exists. No Capo is needed."""
+
+
+def is_onboarding(job: Job) -> bool:
+    """The job Borgata creates itself on first bless (D-038)."""
+    return job.title == ONBOARDING_TITLE
 
 
 def onboarding_job(conn: sqlite3.Connection, racket_id: str) -> str | None:

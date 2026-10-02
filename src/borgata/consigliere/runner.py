@@ -109,9 +109,13 @@ def _drive(ctx: TickContext, graph: Any, config: dict[str, Any]) -> TickOutcome:
             out = graph.invoke(Command(resume=review_hit(ctx, p["hit"])), config)
         elif p and p.get("kind") == "sitdown":
             sd = sitdowns_repo.get(ctx.conn, p["sitdown"])
-            if sd is None or sd.status != "answered":
+            if sd is not None and sd.status == "cancelled":  # Don deleted the task
+                answer = "(Don deleted this task; drop it and don't recreate it)"
+                out = graph.invoke(Command(resume=answer), config)
+            elif sd is None or sd.status != "answered":
                 return TickOutcome("waiting", f"sit-down {p['sitdown']} not answered yet")
-            out = graph.invoke(Command(resume=sd.answer or ""), config)
+            else:
+                out = graph.invoke(Command(resume=sd.answer or ""), config)
         else:  # interrupted without a record (shouldn't happen): start a fresh tick
             out = graph.invoke({}, config)
     else:

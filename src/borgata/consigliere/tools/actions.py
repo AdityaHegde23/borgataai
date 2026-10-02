@@ -30,8 +30,9 @@ from borgata.db import jobs as jobs_repo
 from borgata.db import kickups, ledger, whispers
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.tx import transaction
-from borgata.models import CrewName
+from borgata.models import CrewName, Job
 from borgata.plugins.protocols import Front, PrUpdater
+from borgata.recruiter import is_onboarding
 
 # ------------------------------------------------------------------ send_capo / retry
 
@@ -291,10 +292,16 @@ class CallSitdown(BaseModel):
     context: str = ""
     urgency: Literal["low", "normal", "high"] = "normal"
     job_id: str | None = None
+    wait: bool = True  # False: ask and carry on; the answer arrives at a later muster
 
 
 def call_sitdown(ctx: TickContext, a: CallSitdown) -> str:
-    """Ask Don; pause until he answers on the racket page."""
+    """Ask Don. By default pause until he answers; with wait=false, carry on."""
+    job = guards.own_job(ctx, a.job_id) if a.job_id and not _resuming(ctx) else None
+    if job is not None and is_onboarding(job):
+        a = a.model_copy(update={"wait": False})  # D-038: onboarding never blocks the racket
+    if not a.wait:
+        return _ask_without_waiting(ctx, a, job)
     p = pending(ctx)
     if p and p.get("kind") == "sitdown" and p.get("call") == ctx.current_call_id:
         sitdown_id = p["sitdown"]
@@ -354,6 +361,44 @@ def call_sitdown(ctx: TickContext, a: CallSitdown) -> str:
     if guards.is_clean_safe(answer):
         ctx.dossier.set_fact(f"sitdown:{sitdown_id}", {"answer": answer})
     return f"Don answered: {answer}"
+
+
+def _resuming(ctx: TickContext) -> bool:
+    p = pending(ctx)
+    return bool(p and p.get("kind") == "sitdown" and p.get("call") == ctx.current_call_id)
+
+
+def _ask_without_waiting(ctx: TickContext, a: CallSitdown, job: Job | None) -> str:
+    guards.no_repeat_sitdown(ctx, job.id if job else None)
+    guards.clean_text(
+        ctx,
+        a.question + "\n" + a.context + "\n" + "\n".join(a.options),
+        "sit-down",
+        guards.QUESTION_CAP * 3,
+    )
+    with transaction(ctx.conn):
+        sitdown_id = sitdowns_repo.create(
+            ctx.conn,
+            racket_id=ctx.racket.id,
+            job_id=job.id if job else None,
+            thread_id=sitdowns_repo.NO_WAIT_THREAD,
+            question=a.question,
+            options=a.options,
+            context=a.context or None,
+            urgency=a.urgency,
+        )
+        kickups.add(
+            ctx.conn, ctx.racket.id, "sitdown_required", "A question for Don.", urgency=a.urgency
+        )
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "sitdown_called",
+            racket_id=ctx.racket.id,
+            job_id=job.id if job else None,
+            detail={"sitdown": sitdown_id, "wait": False},
+        )
+    return f"asked Don ({sitdown_id}); carry on, his answer will be in a later muster"
 
 
 # ------------------------------------------------------------------ dossier writes
@@ -420,7 +465,14 @@ TOOLS = [
     Tool("retry", "Send the Capo again on a failed job, with feedback.", Retry, retry),
     Tool("open_pr", "Push the branch and open a PR (vetting must have passed).", OpenPr, open_pr),
     Tool("mark_blocked", "Give up on a job, with the reason.", MarkBlocked, mark_blocked),
-    Tool("call_sitdown", "Ask Don a question and wait for his answer.", CallSitdown, call_sitdown),
+    Tool(
+        "call_sitdown",
+        "Ask Don a question. wait=true (default) pauses this racket until he answers; "
+        "wait=false asks and carries on, and his answer shows up in a later muster. "
+        "One open question per job: batch several as a numbered list.",
+        CallSitdown,
+        call_sitdown,
+    ),
     Tool(
         "update_page",
         "Write or replace a wiki page (small; cite sources).",
