@@ -324,3 +324,13 @@ def test_onboarding_runs_off_the_board(books: Books) -> None:
     books.post("/r/alpha/flags", FLAGS)  # blessing creates the onboarding job
     kanban = books.get("/r/alpha/fragments/kanban").text
     assert "Onboarding:" not in kanban and "Learning this racket" in kanban
+
+
+def test_dismiss_a_sitdown(books: Books) -> None:
+    add_sitdown(books.conn, "s-1", "alpha", question="What should we build first?")
+    res = books.post("/r/alpha/sitdowns/s-1/dismiss", {})
+    assert res.status_code == 303 and res.headers["location"].endswith("#sitdowns")
+    assert books.conn.execute("SELECT status FROM sitdowns").fetchone()[0] == "cancelled"
+    assert books.whispers("sitdown_dismissed")
+    assert "What should we build first?" not in books.get("/r/alpha").text
+    assert books.post("/r/alpha/sitdowns/s-1/dismiss", {}).status_code == 404

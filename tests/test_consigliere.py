@@ -391,3 +391,31 @@ def test_deleting_a_job_resumes_a_tick_waiting_on_its_sitdown(family: Family) ->
     assert tick(family, resumed).status == "finished"
     assert "Don deleted this task" in tool_results(resumed)[0]
     assert job_status(family, job.id) == "cancelled"
+
+
+def test_dismissed_question_resumes_and_is_not_asked_again(family: Family) -> None:
+    from borgata.books import actions
+
+    job = family.job()
+    tick(family, Script(call("call_sitdown", question="Which table?", job_id=job.id)))
+    [sd] = sitdowns_repo.open_for_racket(family.db, "demo")
+    actions.dismiss_sitdown(family.db, "demo", sd.id)
+    resumed = Script(call("end_tick", summary="ok"))
+    assert tick(family, resumed).status == "finished"
+    assert "dismissed this question" in tool_results(resumed)[0]
+    assert job_status(family, job.id) == "ready"  # the task itself lives on
+
+
+def test_dismissed_onboarding_question_is_reported_once(family: Family) -> None:
+    from borgata.books import actions
+
+    job_id = _onboarding(family)
+    tick(family, Script(call("call_sitdown", question="What to build first?", job_id=job_id)))
+    [sd] = sitdowns_repo.open_for_racket(family.db, "demo")
+    actions.dismiss_sitdown(family.db, "demo", sd.id)
+    first = Script(call("end_tick", summary="s"))
+    tick(family, first)
+    assert "Don't ask them again" in str(first.seen[0][1].content)
+    again = Script(call("end_tick", summary="s"))
+    tick(family, again)
+    assert "Don't ask them again" not in str(again.seen[0][1].content)
