@@ -80,7 +80,7 @@ def test_launch_flags_are_locked_down(family: Family) -> None:
     assert "Contract: Add capo output" in call["stdin"]
     # Only the allowed built-in tools are offered at all (#35); denied ones never are.
     tools = argv[argv.index("--tools") + 1].split(",")
-    assert tools == ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]  # local: no Task
+    assert tools == ["Read", "Edit", "Write", "Glob", "Grep", "TodoWrite", "Bash"]  # local: no Task
 
 
 def test_builtin_tools_follow_allow_and_deny() -> None:
@@ -185,3 +185,44 @@ def test_turf_root_inside_a_repo_is_refused(family: Family) -> None:
         family.send(job)
     after = jobs_repo.get(family.db, job.id)
     assert after is not None and after.status == "failed"
+
+
+def test_family_policy_allows_everyday_dev_and_denies_reaching_out() -> None:
+    """D-044: what a Capo needs in its own worktree is allowed; what reaches past its branch
+    or the machine stays denied (deny wins)."""
+    import fnmatch
+    import tomllib
+
+    from tests.conftest import REPO_ROOT
+
+    policy = tomllib.loads((REPO_ROOT / "config" / "capo" / "tools.toml").read_text())
+
+    def permitted(command: str) -> bool:
+        def hit(rules: list[str]) -> bool:
+            return any(
+                r.startswith("Bash(") and fnmatch.fnmatchcase(command, r[5:-1]) for r in rules
+            )
+
+        return hit(policy["allow"]) and not hit(policy["deny"])
+
+    for ok in (
+        "npm install",
+        "chmod +x launcher.sh",
+        "git restore launcher.sh",
+        "git stash push -m x -- a",
+        "python -m pytest",
+        "pnpm build",
+        "make test",
+    ):
+        assert permitted(ok), ok
+    for no in (
+        "git push origin x",
+        "git checkout main",
+        "curl https://x",
+        "sudo ls",
+        "npm publish",
+        "git config user.email x",
+        "rm -rf /",
+        "gh pr merge 1",
+    ):
+        assert not permitted(no), no

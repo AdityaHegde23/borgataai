@@ -420,3 +420,21 @@ def test_paused_racket_still_reports_a_secret(db: sqlite3.Connection) -> None:
     racket(db, status="paused")
     ledger_row(db, "omerta_finding", "alpha", NOW - timedelta(seconds=5), '{"match": "AKIA..."}')
     assert rules(evaluate(db, NOW, CFG)) == ["omerta"]
+
+
+def test_only_deny_list_denials_count_as_forbidden(db: sqlite3.Connection) -> None:
+    """D-044: a hit whose denied commands were merely not on the allow list is no alarm."""
+    racket(db, priority="P3")
+    for hid, forbidden in (("h1", 0), ("h2", 6)):
+        db.execute(
+            "INSERT INTO hits (id, role, racket_id, model, status, started_at, ended_at, result) "
+            "VALUES (?, 'capo', 'alpha', 'm', 'succeeded', ?, ?, ?)",
+            (
+                hid,
+                iso(NOW - timedelta(seconds=20)),
+                iso(NOW - timedelta(seconds=5)),
+                json.dumps({"permission_denials": [{}] * 6, "forbidden_denials": forbidden}),
+            ),
+        )
+    [alert] = evaluate(db, NOW, CFG)
+    assert alert.rule == "forbidden_action" and "1x" in alert.text

@@ -104,6 +104,9 @@ class ShellSpec:
     set_call_id: Callable[[str], None]
     refusals: tuple[type[Exception], ...] = (Refusal,)
     start_in_fallback: bool = False
+    # Called after every tool call; non-empty text (e.g. Capo results that arrived meanwhile)
+    # is appended to that tool's result, so a long tick sees news as it happens.
+    news: Callable[[], str] | None = None
 
 
 def build_graph(
@@ -166,6 +169,12 @@ def build_graph(
             status, text = "error", f"error: {exc}"
         spec.budget.used_steps += 1
         spec.ledger(f"tool:{tool.name}", {"args": redact(call["args"]), "status": status})
+        if spec.news is not None and tool.name != "end_tick":
+            try:
+                if extra := spec.news():
+                    text = f"{text}\n\n--- Meanwhile ---\n{extra}"
+            except Exception:  # news must never break the tick
+                log.exception("agent_news_failed")
         messages = [*(state.get("messages") or []), ToolMessage(text, tool_call_id=call["id"])]
         out: TickState = {"messages": messages, "pending_calls": calls}
         if tool.name == "end_tick":

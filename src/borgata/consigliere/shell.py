@@ -53,8 +53,15 @@ def build_graph(
         set_call_id=set_call_id,
         refusals=(GuardError, DossierError),
         start_in_fallback=ctx.fallback,
+        news=lambda: _capo_news(ctx),
     )
     return build_shell(spec, model, checkpointer)
+
+
+def _capo_news(ctx: TickContext) -> str:
+    """Capo hits that finished during this tick, reviewed now (vetting ran): D-044."""
+    results = muster.review_finished(ctx)
+    return "Capo results:\n" + "\n".join(f"- {r}" for r in results) if results else ""
 
 
 def _wrap_up(ctx: TickContext, state: TickState) -> None:
