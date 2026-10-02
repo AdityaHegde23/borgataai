@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from borgata import agent_route, keys
-from borgata.books import actions, queries, raw, review, wiki
+from borgata.books import actions, queries, raw, review, state, wiki
 from borgata.books.web import back, db, editor_link, render, settings_of
 from borgata.db import jobs as jobs_repo
 from borgata.plugins.registry import get_registry
@@ -103,6 +103,7 @@ def review_page(request: Request, racket_id: str, job_id: str) -> Response:
         job = conn.execute(
             "SELECT * FROM jobs WHERE id = ? AND racket_id = ?", (job_id, racket_id)
         ).fetchone()
+        wait_reason = state.get(conn, f"merge_wait:{job_id}")
     if job is None or not str(job["pr_url"] or "").startswith("local://"):
         raise actions.BooksError("no local review for that job")
     return render(
@@ -113,6 +114,7 @@ def review_page(request: Request, racket_id: str, job_id: str) -> Response:
             "job": job,
             "review": review.load(job["pr_url"]),
             "blockers": review.blockers(job["pr_url"]),
+            "wait_reason": wait_reason,
         },
     )
 
@@ -172,8 +174,7 @@ def set_flags(
     author_email: Annotated[str, Form()] = "",
     front: Annotated[str, Form()] = "",
     work_branch: Annotated[str, Form()] = "",
-    wait_for_me: Checkbox = None,
-    merge_setting: Annotated[str, Form()] = "",
+    merging: Annotated[str, Form()] = "",
     claude_access: Annotated[str, Form()] = "",
     api_key: Annotated[str, Form()] = "",
     remove_key: Annotated[str | None, Form()] = None,
@@ -181,7 +182,8 @@ def set_flags(
     flags = actions.parse_flags(
         work_branch=work_branch,
         # The switch only counts when the form carries it: a missing field changes nothing.
-        wait_for_me=(wait_for_me is not None) if merge_setting else None,
+        # A form without the field changes nothing (an older page can't flip it).
+        wait_for_me={"wait": True, "auto": False}.get(merging),
         front=front,
         fronts=tuple(get_registry().names("fronts")),
         author_name=author_name,
@@ -202,6 +204,11 @@ def set_flags(
     if api_key.strip() or remove_key is not None:
         changed.append("api_key")
     note = "Settings saved" if changed else "Nothing changed"
+    if {"auto_merge", "work_branch"} & set(changed):
+        with db(request) as conn:
+            moved = actions.apply_auto_merge(conn, settings_of(request), racket_id)
+        if moved:
+            note += " · " + "; ".join(moved)[:300]
     return back(f"/r/{racket_id}?ok={quote(note)}#settings")
 
 

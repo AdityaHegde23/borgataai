@@ -30,6 +30,7 @@ import structlog
 from borgata import branches, gitident
 from borgata.books import state
 from borgata.clock import now_iso
+from borgata.config import Settings
 from borgata.db import chains, family, ledger, whispers
 from borgata.db import jobs as jobs_repo
 from borgata.db import rackets as rackets_repo
@@ -116,6 +117,11 @@ def parse_flags(
     work_branch = work_branch.strip()
     if work_branch and not branches.valid(work_branch):
         raise BooksError(f"{work_branch!r} isn't a valid branch name")
+    if wait_for_me is False and not work_branch:
+        raise BooksError(
+            "automatic merging needs a work branch (e.g. dev): Borgata never merges into "
+            "your base branch, main or master by itself"
+        )
     return Flags(
         work_branch=work_branch or None,
         auto_merge=None if wait_for_me is None else not wait_for_me,
@@ -157,6 +163,10 @@ def set_flags(conn: sqlite3.Connection, racket_id: str, flags: Flags) -> list[st
                 racket_id,
             ),
         )
+        if flags.auto_merge and flags.work_branch in branches.protected(racket):
+            raise BooksError(
+                f"{flags.work_branch!r} is protected: pick a separate work branch (e.g. dev)"
+            )
         if "front" in changes:
             if flags.front != "local" and not _has_origin(racket.racket_path):
                 raise BooksError(
@@ -637,3 +647,53 @@ def set_claude_access(conn: sqlite3.Connection, racket_id: str, access: str) -> 
             conn, ACTOR, "flags_changed", racket_id=racket_id, detail={"claude_access": access}
         )
     return ["claude_access"]
+
+
+def apply_auto_merge(conn: sqlite3.Connection, settings: Settings, racket_id: str) -> list[str]:
+    """After Don turns on automatic merging (D-050): tasks already waiting in Review that
+    target the base branch move to the work branch and are merged there, by the same
+    guarded code (`automerge.try_merge`). Tasks with their own target are left alone.
+    Returns one line per task, for the toast."""
+    from borgata import automerge
+    from borgata.capo import turf
+    from borgata.local_urls import local_url, parse_local_url
+
+    racket = _live_racket(conn, racket_id)
+    if not branches.auto_merge_on(racket):
+        return []
+    work = turf.work_branch(racket)
+    if work in branches.protected(racket):
+        return []
+    try:
+        turf.ensure_branch(racket, work)
+    except turf.TurfError as exc:
+        return [f"couldn't create the work branch {work!r}: {str(exc)[-160:]}"]
+    out: list[str] = []
+    for row in conn.execute(
+        "SELECT id FROM jobs WHERE racket_id = ? AND status = 'in_review' "
+        "AND target_branch IS NULL AND pr_url LIKE 'local://%'",
+        (racket_id,),
+    ).fetchall():
+        job = jobs_repo.get(conn, row["id"])
+        if job is None or not job.pr_url:
+            continue
+        repo, branch, base = parse_local_url(job.pr_url)
+        if base != work:
+            with transaction(conn):
+                conn.execute(
+                    "UPDATE jobs SET pr_url = ? WHERE id = ?",
+                    (local_url(repo, branch, work), job.id),
+                )
+        outcome = automerge.try_merge(
+            conn, racket, job, branch=branch, target=work, turf_root=settings.turf_root
+        )
+        note = (
+            f"#{job.seq} merged into {work}"
+            if outcome.merged
+            else f"#{job.seq} waits: {outcome.detail}"
+        )
+        if not outcome.merged:
+            with transaction(conn):
+                family.put(conn, f"merge_wait:{job.id}", outcome.detail)
+        out.append(note)
+    return out

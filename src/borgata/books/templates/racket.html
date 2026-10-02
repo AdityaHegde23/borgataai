@@ -175,8 +175,12 @@
         <div class="how"><input name="work_branch" value="{{ gitcfg.get('work_branch') or '' }}" placeholder="{{ gitcfg.get('base_branch') or 'main' }}" aria-label="Work branch" spellcheck="false"></div>
       </div>
       <div class="setting">
-        <div class="what"><strong>Wait for me to merge</strong><p>On: finished work waits for you to review and merge. Off: once it passes vetting, Borgata merges it into the work branch itself. It never merges into <span class="mono">{{ gitcfg.get("base_branch") or "main" }}</span>, <span class="mono">main</span> or <span class="mono">master</span>, critical tasks always wait, and rackets on a git host wait for you to merge the PR there.</p></div>
-        <div class="how check"><input type="hidden" name="merge_setting" value="1"><label class="switch"><input type="checkbox" name="wait_for_me"{% if not gitcfg.get("auto_merge") %} checked{% endif %} aria-label="Wait for me to merge"><span></span></label></div>
+        <div class="what"><strong>Merging finished work</strong><p><em>Automatically</em>: once a task passes vetting, Borgata merges it into the <strong>work branch</strong> itself (set one above, e.g. <span class="mono">dev</span>); tasks already waiting in Review move there too. It never merges into <span class="mono">{{ gitcfg.get("base_branch") or "main" }}</span>, <span class="mono">main</span> or <span class="mono">master</span>; critical tasks, and projects on a git host, always wait for you.</p>
+          {% if gitcfg.get("auto_merge") and not gitcfg.get("work_branch") %}<p class="warn-text">Automatic merging is on but there's no work branch, so everything still waits for you: set a work branch.</p>{% endif %}</div>
+        <div class="how"><select name="merging" aria-label="Merging finished work">
+          <option value="wait"{% if not gitcfg.get("auto_merge") %} selected{% endif %}>Wait for me to review and merge</option>
+          <option value="auto"{% if gitcfg.get("auto_merge") %} selected{% endif %}>Merge automatically into the work branch</option>
+        </select></div>
       </div>
       <div class="setting">
         <div class="what"><strong>Capo crew</strong><p>Who writes the code by default. <em>claude</em> makes Claude the floor for every job.</p></div>

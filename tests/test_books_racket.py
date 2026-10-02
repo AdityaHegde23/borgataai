@@ -431,17 +431,22 @@ def test_since_filter() -> None:
 
 
 def test_work_branch_and_merge_settings(books: Books) -> None:
-    form = {**FLAGS, "work_branch": "dev", "merge_setting": "1"}  # switch off: auto-merge
+    form = {**FLAGS, "work_branch": "dev", "merging": "auto"}
     assert books.post("/r/alpha/flags", form).status_code == 303
     git = json.loads(books.racket()["settings"])["git"]
     assert (git["work_branch"], git["auto_merge"]) == ("dev", True)
     books.post("/r/alpha/flags", {**FLAGS, "work_branch": "dev"})  # an old form: unchanged
     assert json.loads(books.racket()["settings"])["git"]["auto_merge"] is True
-    books.post("/r/alpha/flags", {**form, "wait_for_me": "on"})
+    books.post("/r/alpha/flags", {**form, "merging": "wait"})
     assert json.loads(books.racket()["settings"])["git"]["auto_merge"] is False
+    # Automatic merging needs a work branch, and never main.
+    res = books.post("/r/alpha/flags", {**FLAGS, "work_branch": "", "merging": "auto"})
+    assert res.status_code == 400 and "needs a work branch" in res.text
+    res = books.post("/r/alpha/flags", {**FLAGS, "work_branch": "main", "merging": "auto"})
+    assert res.status_code == 400 and "protected" in res.text
     assert books.post("/r/alpha/flags", {**FLAGS, "work_branch": "a..b"}).status_code == 400
     page = books.get("/r/alpha").text
-    assert "Work branch" in page and "Wait for me to merge" in page
+    assert "Work branch" in page and "Merge automatically into the work branch" in page
 
 
 def test_task_with_its_own_target_branch(books: Books) -> None:

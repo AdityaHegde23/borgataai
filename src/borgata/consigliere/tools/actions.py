@@ -26,8 +26,8 @@ from borgata.consigliere.tools.base import (
     pending,
     set_pending,
 )
+from borgata.db import family, kickups, ledger, whispers
 from borgata.db import jobs as jobs_repo
-from borgata.db import kickups, ledger, whispers
 from borgata.db import sitdowns as sitdowns_repo
 from borgata.db.tx import transaction
 from borgata.models import CrewName, Job
@@ -208,6 +208,8 @@ def open_pr(ctx: TickContext, a: OpenPr) -> str:
     )
     if merge.merged:
         return f"{opened}; merged into {t.base} ({merge.detail}): the job is done"
+    with transaction(ctx.conn):  # the review page says why Borgata didn't merge it (D-050)
+        family.put(ctx.conn, f"merge_wait:{job.id}", merge.detail)
     return f"{opened}; waiting for Don to merge ({merge.detail})"
 
 

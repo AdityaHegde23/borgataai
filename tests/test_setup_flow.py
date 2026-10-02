@@ -209,3 +209,34 @@ def test_merge_goes_ahead_beside_unrelated_uncommitted_work(
     assert res.status_code == 303
     assert (repo / "a.txt").read_text() == "two\n"
     assert (repo / "notes.md").read_text() == "Don's own notes\n"  # untouched
+
+
+def test_switching_to_automatic_merges_waiting_reviews_into_the_work_branch(
+    books: TestClient, settings: Settings, tmp_path: Path
+) -> None:
+    """D-050: tasks already in Review move to the work branch and are merged there; main
+    and Don's checkout are untouched."""
+    repo = _repo_with_branch(tmp_path)
+    conn = connect(settings.db_path)
+    enlist(conn, survey(repo), get_registry())
+    conn.execute(
+        "INSERT INTO jobs (id, racket_id, title, source, status, pr_url, created_at, "
+        "updated_at) VALUES ('j-1', 'r', 'Two', 'don', 'in_review', ?, 'x', 'x')",
+        (local_url(repo, "agent/j-1", "main"),),
+    )
+    form = {
+        "priority": "P3",
+        "crew": "local",
+        "consigliere_crew": "local",
+        "work_branch": "dev",
+        "merging": "auto",
+    }
+    res = books.post("/r/r/flags", headers=ORIGIN, data=form, follow_redirects=False)
+    assert res.status_code == 303 and "merged%20into%20dev" in res.headers["location"]
+    git = ["git", "-C", str(repo)]
+    assert (
+        subprocess.run([*git, "show", "dev:a.txt"], capture_output=True, text=True).stdout
+        == "two\n"
+    )
+    assert (repo / "a.txt").read_text() == "one\n"  # main (checked out) untouched
+    assert conn.execute("SELECT status FROM jobs WHERE id='j-1'").fetchone()[0] == "done"
