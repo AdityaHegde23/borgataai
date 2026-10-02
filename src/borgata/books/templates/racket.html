@@ -185,11 +185,25 @@
         </select></div>
       </div>
       <div class="setting">
-        <div class="what"><strong>Consigliere crew</strong><p>The model that plans and reviews for this racket. <em>claude</em> needs an Anthropic API key in the Keychain; otherwise it runs locally.</p>
-          {% if racket.consigliere_crew == "claude" and not has_api_key %}<p class="warn-text">No Anthropic API key in the Keychain, so this Consigliere is running on the local crew. Add one with: <span class="mono">security add-generic-password -s borgata -a anthropic_api_key -w</span></p>{% endif %}</div>
+        <div class="what"><strong>Consigliere crew</strong><p>The model that plans and reviews for this racket.</p>
+          <p class="small {{ 'warn-text' if route.kind == 'local' and racket.consigliere_crew == 'claude' else 'muted' }}">Right now it runs on: <strong>{{ {"local": "the local crew", "claude_code": "Claude Code (your plan)", "api": "Claude via API key"}[route.kind] }}</strong>{% if route.kind == "local" and racket.consigliere_crew == "claude" %} — {{ route.reason }}{% endif %}.</p></div>
         <div class="how"><select name="consigliere_crew" aria-label="Consigliere crew">
           {% for c in ["local", "claude"] %}<option{% if c == racket.consigliere_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
         </select></div>
+      </div>
+      <div class="setting">
+        <div class="what"><strong>How the Consigliere reaches Claude</strong><p>When its crew is <em>claude</em>. <em>Family default</em> follows <a href="/settings">Settings</a> (now: {{ "Claude Code" if family_access == "code" else "API key" }}). <em>API key</em> can use this project's own key — handy for client work billed separately.</p></div>
+        <div class="how stack" style="gap: 6px">
+          <select name="claude_access" aria-label="How the Consigliere reaches Claude" onchange="document.getElementById('racket-key').hidden = this.value !== 'api'">
+            <option value="family"{% if access == "family" %} selected{% endif %}>Family default</option>
+            <option value="code"{% if access == "code" %} selected{% endif %}>Claude Code (your plan)</option>
+            <option value="api"{% if access == "api" %} selected{% endif %}>API key</option>
+          </select>
+          <div id="racket-key" class="stack" style="gap: 6px"{% if access != "api" %} hidden{% endif %}>
+            <input name="api_key" type="password" placeholder="{{ 'Replace this project’s key (' ~ racket_key_mask ~ ')' if racket_key_mask else 'This project’s key, sk-ant-… (optional: else the family key)' }}" aria-label="This project's Anthropic API key" autocomplete="new-password" spellcheck="false">
+            {% if racket_key_mask %}<label class="check small"><input type="checkbox" name="remove_key"> Remove this project's key</label>{% endif %}
+          </div>
+        </div>
       </div>
       <div class="setting">
         <div class="what"><strong>Allow escalation</strong><p>After two local failures a job may move to Claude. Off: it stops and asks you instead.</p></div>

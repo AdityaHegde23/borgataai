@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Settings{% endblock %}
+{% block crumbs %}<a href="/">Home</a> / Settings{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Family settings</h1>
+  <p class="sub">How the agents think, for every project. Each project can still override these on its own Settings tab.</p></div></div>
+<section class="panel" style="max-width: 880px">
+  <form method="post" action="/settings" class="settings" autocomplete="off">
+    <div class="setting">
+      <div class="what"><strong>Underboss</strong><p>Watches every project, writes the Morning Word and answers <em>Ask the Underboss</em>. <em>claude</em> is much sharper; <em>local</em> ({{ local_model }}) is free.</p></div>
+      <div class="how"><select name="underboss_crew" aria-label="Underboss crew">
+        {% for c in ["local", "claude"] %}<option{% if c == underboss_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
+      </select></div>
+    </div>
+    <div class="setting">
+      <div class="what"><strong>Consigliere for new projects</strong><p>Plans, splits and reviews each project's work. Applies to projects you add from now on; change existing ones on their own Settings tab.</p></div>
+      <div class="how"><select name="default_consigliere_crew" aria-label="Default Consigliere crew">
+        {% for c in ["local", "claude"] %}<option{% if c == default_consigliere_crew %} selected{% endif %}>{{ c }}</option>{% endfor %}
+      </select></div>
+    </div>
+    <div class="setting">
+      <div class="what"><strong>How agents reach Claude</strong>
+        <p><em>Claude Code</em> (recommended): runs on your Claude plan, like the Capos, with no extra bill — it counts toward your weekly limit. <em>API key</em>: pay per use with an Anthropic key, separate from the plan. Same model ({{ claude_model }} / {{ api_model }}) either way; agents get exactly Borgata's prompt and tools.</p></div>
+      <div class="how"><select name="access" aria-label="How agents reach Claude" onchange="document.getElementById('api-key-row').hidden = this.value !== 'api'">
+        <option value="code"{% if access == "code" %} selected{% endif %}>Claude Code (your plan)</option>
+        <option value="api"{% if access == "api" %} selected{% endif %}>API key</option>
+      </select></div>
+    </div>
+    <div class="setting" id="api-key-row"{% if access != "api" and not key_mask %} hidden{% endif %}>
+      <div class="what"><strong>Anthropic API key</strong>
+        <p>Stored in the macOS Keychain only, never in Borgata's database or logs. {% if key_mask %}Saved: <span class="mono">{{ key_mask }}</span>. Leave empty to keep it.{% else %}None saved.{% endif %}</p></div>
+      <div class="how stack" style="gap: 6px">
+        <input name="api_key" type="password" placeholder="{{ 'Replace the saved key' if key_mask else 'sk-ant-…' }}" aria-label="Anthropic API key" autocomplete="new-password" spellcheck="false">
+        {% if key_mask %}<label class="check small"><input type="checkbox" name="remove_key"> Remove the saved key</label>{% endif %}
+      </div>
+    </div>
+    <p class="muted small" style="margin: 12px 0 0">Closing the Bank sends every agent back to the local crew until it reopens.</p>
+    <div class="row" style="margin-top: 14px"><span class="spacer"></span><button class="primary">Save settings</button></div>
+  </form>
+</section>
+{% endblock %}

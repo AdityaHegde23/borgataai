@@ -160,6 +160,13 @@ def enlist(
     with transaction(conn):
         _check_free(conn, m.id, draft.racket_path)
         rackets_repo.insert_from_manifest(conn, m, draft.racket_path, dossier)
+        default = conn.execute(
+            "SELECT value FROM family WHERE key = 'default_consigliere_crew'"
+        ).fetchone()
+        if default and default[0] in ("local", "claude") and not draft.from_manifest:
+            conn.execute(  # the Family setting for new projects (D-049)
+                "UPDATE rackets SET consigliere_crew = ? WHERE id = ?", (default[0], m.id)
+            )
         ledger.write(
             conn,
             actor,

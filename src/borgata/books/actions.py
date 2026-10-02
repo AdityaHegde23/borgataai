@@ -578,3 +578,62 @@ def send_back_job(conn: sqlite3.Connection, racket_id: str, job_id: str, note: s
         family.put(conn, f"don_note:{job_id}", note)
         ledger.write(conn, ACTOR, "job_sent_back", racket_id=racket_id, job_id=job_id)
         whispers.add(conn, "job_sent_back", racket_id=racket_id, job_id=job_id)
+
+
+def set_family_settings(
+    conn: sqlite3.Connection, *, underboss_crew: str, default_consigliere_crew: str, access: str
+) -> None:
+    """Family-wide agent settings (D-049); keys are separate (Keychain, `save_api_key`)."""
+    from borgata import agent_route
+
+    values = {
+        agent_route.UNDERBOSS_CREW: underboss_crew,
+        agent_route.DEFAULT_CONSIGLIERE_CREW: default_consigliere_crew,
+        agent_route.ACCESS_KEY: access,
+    }
+    with transaction(conn):
+        for key, value in values.items():
+            family.put(conn, key, value)
+        ledger.write(conn, ACTOR, "family_settings_changed", detail=values)
+        whispers.add(conn, "flag_changed", payload={"fields": sorted(values)})
+
+
+def save_api_key(account: str, value: str, *, remove: bool = False) -> None:
+    """Store an Anthropic API key in the Keychain (never the database). Blank keeps the
+    current one; `remove` deletes it."""
+    from borgata import keys
+
+    value = value.strip()
+    if remove:
+        keys.delete(account)
+        return
+    if not value:
+        return
+    if not value.startswith("sk-") or len(value) < 20 or any(c.isspace() for c in value):
+        raise BooksError("that doesn't look like an Anthropic API key (it starts with sk-)")
+    keys.put(account, value)
+
+
+def set_claude_access(conn: sqlite3.Connection, racket_id: str, access: str) -> list[str]:
+    """How this racket's Consigliere reaches Claude: 'family' (default), 'code' or 'api'."""
+    if access not in ("family", "code", "api"):
+        raise BooksError("Claude access is the family default, Claude Code or API key")
+    with transaction(conn):
+        racket = _live_racket(conn, racket_id)
+        settings = dict(racket.settings)
+        claude = dict(settings.get("claude") or {})
+        if (claude.get("access") or "family") == access:
+            return []
+        if access == "family":
+            claude.pop("access", None)
+        else:
+            claude["access"] = access
+        settings["claude"] = claude
+        conn.execute(
+            "UPDATE rackets SET settings = ? WHERE id = ?",
+            (json.dumps(settings, sort_keys=True), racket_id),
+        )
+        ledger.write(
+            conn, ACTOR, "flags_changed", racket_id=racket_id, detail={"claude_access": access}
+        )
+    return ["claude_access"]

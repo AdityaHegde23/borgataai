@@ -26,12 +26,12 @@ import structlog
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from borgata import log
+from borgata import agent_route, agentcode, log
 from borgata.config import Settings, load_settings
-from borgata.consigliere.agent import bind, make_model
+from borgata.consigliere.agent import bind, label_hit, make_model
 from borgata.consigliere.context import Budget, TickContext
 from borgata.consigliere.review import hit_finished, review_hit
-from borgata.consigliere.shell import build_graph
+from borgata.consigliere.shell import build_graph, make_spec
 from borgata.consigliere.tools.base import pending
 from borgata.db import family, ledger
 from borgata.db import hits as hits_repo
@@ -152,8 +152,17 @@ def _run_locked(
         limits.get("consigliere_steps_per_tick") or settings.limits.consigliere_steps_per_tick
     )
     ctx = tick_context(conn, settings, registry, hit_id, fallback=fallback)
+    route = agent_route.for_consigliere(conn, settings, racket) if model is None else None
+    if route is not None and route.kind == "claude_code" and not fallback:
+        try:
+            outcome = _run_on_claude_code(ctx)
+        finally:
+            with transaction(conn):
+                family.put(conn, f"consigliere_last_tick:{racket.id}", _now())
+        _finish(ctx, outcome)
+        return outcome
     if model is None and not fallback:
-        model = bind(make_model(ctx))
+        model = bind(make_model(ctx, route))
     # The Consigliere's memory is the racket's: it lives in <racket>/.borgata/ (D-037).
     local = local_dir(racket.dossier_path)
     local.mkdir(parents=True, exist_ok=True)
@@ -170,6 +179,33 @@ def _run_locked(
             family.put(conn, f"consigliere_last_tick:{racket.id}", _now())
     _finish(ctx, outcome)
     return outcome
+
+
+def _run_on_claude_code(ctx: TickContext) -> TickOutcome:
+    """One tick as a Claude Code session on Don's plan, with Borgata's tools over MCP
+    (D-049). If Claude Code fails, the deterministic fallback runs, as on a dead model."""
+    spec = make_spec(ctx)
+    label_hit(ctx.conn, ctx.hit_id, "claude", agentcode.label(ctx.settings))
+    brief = spec.brief()  # muster: reviews finished Capos, opens reviews, lists what can start
+    result = agentcode.run(
+        ctx.settings,
+        role="consigliere",
+        hit_id=ctx.hit_id,
+        system_prompt=spec.system_prompt(),
+        brief=brief,
+        timeout_s=TICK_SECONDS + 60,
+    )
+    usage = result.detail.get("usage") or {}
+    ctx.budget.used_tokens += int(usage.get("input_tokens") or 0) + int(
+        usage.get("output_tokens") or 0
+    )
+    if result.ok:
+        summary, mode = result.summary or "tick ended", "agent"
+    else:
+        spec.ledger("agent_model_error", {"error": str(result.detail.get("error"))[:300]})
+        summary, mode = f"fallback: {spec.fallback()}", "fallback"
+    spec.wrap_up({"end_summary": summary, "mode": mode})  # type: ignore[typeddict-item]
+    return TickOutcome("finished", summary[:300])
 
 
 def _drive(ctx: TickContext, graph: Any, config: dict[str, Any]) -> TickOutcome:
