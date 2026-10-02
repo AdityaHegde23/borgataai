@@ -29,6 +29,7 @@
       <span class="spacer"></span>
       <button class="search" onclick="borgataPalette()">{{ icon("search") }}<span class="label">Jump to…</span><span class="spacer"></span><kbd>⌘K</kbd></button>
       {% include "_family.html" %}
+      <button class="ghost help-btn" type="button" onclick="borgataOpen('help')" aria-label="How Borgata works" title="How Borgata works">?</button>
       <button class="ghost" onclick="borgataTheme()" aria-label="Toggle theme">{{ icon("moon") }}</button>
     </header>
     <main class="content">
@@ -36,6 +37,7 @@
     </main>
   </div>
 </div>
+{% include "_help.html" %}
 <dialog id="palette" aria-label="Command palette">
   <input type="search" placeholder="Jump to a racket, Hits, Add racket, or a new task…" autocomplete="off">
   <ul id="palette-list"></ul>

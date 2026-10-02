@@ -1,0 +1,45 @@
+<dialog id="help" class="wide help" aria-label="How Borgata works">
+  <div class="dhead">
+    <span class="orb sm" aria-hidden="true"></span><strong>How Borgata works</strong><span class="spacer"></span>
+    <button class="ghost sm" type="button" onclick="borgataClose('help')">Close</button>
+  </div>
+  <div class="dbody prose">
+    <p>Borgata runs your projects like a family business. You're <strong>the Don</strong>: you add projects and tasks,
+      answer the questions only you can answer, and approve what ships. AI agents do the rest, on this laptop.</p>
+
+    <h4>Who's who</h4>
+    <dl class="gloss">
+      <dt>Racket</dt><dd>A project: any folder. Its knowledge lives in its own <span class="mono">.borgata/</span> folder.</dd>
+      <dt>Consigliere</dt><dd>One per project. Plans the work, splits big tasks, writes each Capo's brief, reviews results, keeps the knowledge base.</dd>
+      <dt>Capo</dt><dd>Does one task: a Claude Code session on its own branch and copy of the project. Never pushes or merges by itself.</dd>
+      <dt>Underboss</dt><dd>Watches all projects: lanes, budgets, alerts, the Morning Word. Answers <em>Ask the Underboss</em>.</dd>
+      <dt>Dossier</dt><dd>A project's knowledge base: your documents (<span class="mono">raw/</span>) and the wiki the Consigliere writes from them and the code.</dd>
+      <dt>Crew</dt><dd><em>local</em> = the model on this laptop (free, slower, one at a time); <em>claude</em> = Claude (fast, several at once, uses your plan).</dd>
+    </dl>
+
+    <h4>A task's life</h4>
+    <ol class="flow">
+      <li><strong>To do</strong> — you add it (or the Consigliere splits one). It waits if it depends on another task.</li>
+      <li><strong>In progress</strong> — a Capo works on it. Independent tasks run side by side on Claude; local ones queue.</li>
+      <li><strong>Vetting</strong> — code checks the change: no secrets, only allowed files, clean commits.</li>
+      <li><strong>Review</strong> — you look at the diff and Merge, or Send back with feedback. With a work branch and “Wait for me to merge” off, Borgata merges into it itself — never into main.</li>
+      <li><strong>Done</strong>.</li>
+    </ol>
+
+    <h4>What needs you</h4>
+    <ul>
+      <li><strong>Sit-downs</strong> — questions only you can answer. Answer, or Dismiss.</li>
+      <li><strong>Needs you</strong> — a task that stopped; open it to see why, then Send back or Delete.</li>
+      <li><strong>Review</strong> — finished work waiting for your merge.</li>
+    </ul>
+
+    <h4>Controls</h4>
+    <dl class="gloss">
+      <dt>Bank</dt><dd>Whether Claude may be used. Closed: only work that can run locally continues.</dd>
+      <dt>Lay low</dt><dd>Pause the whole family. <em>Lay low now</em> also stops running work; it resumes when you go back.</dd>
+      <dt>Pause</dt><dd>On a project's page: that project stops, and you won't hear about it until you resume it.</dd>
+      <dt>Settings</dt><dd>Per project: priority (P1 always uses Claude), crews, work branch, merging, where work goes (local or a git host).</dd>
+    </dl>
+    <p class="muted small">Press <kbd>⌘K</kbd> to jump to any project. Click any task on a board for its full story, live.</p>
+  </div>
+</dialog>

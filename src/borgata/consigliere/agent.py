@@ -14,6 +14,7 @@ from typing import Any
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
 
+from borgata import keys
 from borgata.consigliere.context import TickContext
 from borgata.consigliere.tools import ALL
 from borgata.db import ledger
@@ -23,12 +24,7 @@ RULES_CAP = 4000
 
 
 def anthropic_key() -> str | None:
-    try:
-        import keyring
-
-        return keyring.get_password("borgata", "anthropic_api_key")
-    except Exception:  # no keyring backend: treat as no key
-        return None
+    return keys.anthropic_key()
 
 
 def make_model(ctx: TickContext) -> BaseChatModel:
@@ -51,6 +47,11 @@ def make_model(ctx: TickContext) -> BaseChatModel:
             racket_id=ctx.racket.id,
             detail={"reason": "no anthropic_api_key in Keychain; using the local crew"},
         )
+        # Say what really runs: the hit row was made for the Claude crew (D-047).
+        ctx.conn.execute(
+            "UPDATE hits SET crew = 'local', model = ? WHERE id = ?",
+            (ctx.settings.crews.local.model, ctx.hit_id),
+        )
     from langchain_ollama import ChatOllama
 
     local = ctx.settings.crews.local
@@ -58,7 +59,8 @@ def make_model(ctx: TickContext) -> BaseChatModel:
         model=local.model,
         base_url=local.ollama_url,
         temperature=0.2,
-        num_ctx=32768,
+        num_ctx=local.num_ctx,
+        reasoning=None if local.consigliere_think else False,
         keep_alive="10m",
         client_kwargs={"timeout": 600},
     )

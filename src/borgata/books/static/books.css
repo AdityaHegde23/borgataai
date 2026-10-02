@@ -723,3 +723,15 @@ select[multiple] { height: auto; padding: 4px; }
 .brand-orb { width: 30px; height: 30px; }
 .brand:hover .brand-orb { animation-duration: 2.5s; }
 .link-add { margin-top: -6px; } .link-add summary { cursor: pointer; } .link-add .link-form { margin-top: 8px; }
+.warn-text { color: var(--warn); font-size: 12.5px; margin-top: 6px; }
+
+/* ---------- help (D-047) ---------- */
+.help-btn { width: 32px; height: 32px; padding: 0; border-radius: 50%; font-weight: 700; font-size: 15px;
+  border: 1px solid var(--line-2) !important; }
+.help .dbody { overflow-y: auto; max-height: calc(100vh - 140px); gap: 4px; }
+.help h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.gloss { display: grid; grid-template-columns: 120px 1fr; gap: 6px 14px; margin: 0; }
+.gloss dt { font-weight: 600; }
+.gloss dd { margin: 0; color: var(--text-2); }
+.flow { padding-left: 20px; display: grid; gap: 4px; }
+@media (max-width: 640px) { .gloss { grid-template-columns: 1fr; } .gloss dd { margin-bottom: 6px; } }

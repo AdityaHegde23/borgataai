@@ -55,7 +55,8 @@ def make_model(ctx: UnderbossContext) -> Any:
         model=local.model,
         base_url=local.ollama_url,
         temperature=0.2,
-        num_ctx=16384,
+        num_ctx=local.num_ctx,
+        reasoning=None if local.underboss_think else False,
         keep_alive="10m",
         client_kwargs={"timeout": 300},
     )

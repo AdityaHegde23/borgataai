@@ -8,6 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
+from borgata import keys
 from borgata.books import actions, queries, raw, review, wiki
 from borgata.books.web import back, db, editor_link, render, settings_of
 from borgata.db import jobs as jobs_repo
@@ -67,6 +68,7 @@ def racket_page(
         },
         upload_max_mb=settings.books.upload_max_mb,
         fronts=get_registry().names("fronts"),
+        has_api_key=keys.has_anthropic_key(),
     )
     return render(request, "racket.html", ctx)
 

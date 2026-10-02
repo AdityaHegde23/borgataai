@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from borgata.books import queries
+from borgata.books.web import fmt_ts
 from borgata.clock import now_iso
 from borgata.config import Settings
 from tests.books_support import Books, add_hit, add_job, add_sitdown, make_books
@@ -39,7 +40,7 @@ def test_morning_word(settings: Settings, make_repo: MakeRepo) -> None:
     )
     page = books.get("/").text
     assert "Alpha shipped the &lt;export&gt; job." in page
-    assert "2026-09-24 07:00" in page
+    assert fmt_ts("2026-09-24T07:00:00.000Z") in page
 
 
 def test_add_racket_flow(settings: Settings, make_repo: MakeRepo) -> None:
@@ -178,3 +179,14 @@ def test_family_sitdowns_on_home_and_answering(settings: Settings, make_repo: Ma
     assert (row["status"], row["answer"]) == ("answered", "yes, until Friday")
     assert books.whispers("family_sitdown_answered")
     assert "Pause the P4 rackets?" not in books.get("/").text
+
+
+def test_help_and_local_times(settings: Settings, make_repo: MakeRepo) -> None:
+    from borgata.books.web import fmt_ts
+
+    books = make_books(settings, make_repo)
+    page = books.get("/").text
+    assert 'id="help"' in page and "How Borgata works" in page and "Consigliere" in page
+    local = datetime.fromisoformat("2026-10-02T08:00:00+00:00").astimezone()
+    assert fmt_ts("2026-10-02T08:00:00.000Z").startswith(f"{local:%Y-%m-%d %H:%M}")
+    assert fmt_ts(None) == "–"

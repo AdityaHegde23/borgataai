@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from borgata.books import state
@@ -85,8 +85,10 @@ class LedgerRow:
 
 
 def today_utc() -> str:
-    """Today's date (UTC) as YYYY-MM-DD, the prefix of every timestamp stored today."""
-    return now_iso()[:10]
+    """The start of Don's local day as a stored (UTC, ISO-8601) timestamp: anything at or
+    after it happened "today" on his clock (D-047)."""
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def parse_ts(ts: str) -> datetime:
