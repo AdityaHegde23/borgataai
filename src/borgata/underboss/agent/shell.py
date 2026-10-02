@@ -35,6 +35,13 @@ ALARMING = ("blocked", "risk", "sitdown_required")
 def build_graph(
     ctx: UnderbossContext, model: Runnable[Any, Any] | None, checkpointer: BaseCheckpointSaver[Any]
 ) -> Any:
+    return build_shell(make_spec(ctx), model, checkpointer)
+
+
+def make_spec(ctx: UnderbossContext) -> ShellSpec:
+    """Everything a tick is made of, whichever loop drives it (LangGraph, or Claude Code
+    through `borgata.agent_mcp`, D-049)."""
+
     def set_call_id(call_id: str) -> None:
         ctx.current_call_id = call_id
 
@@ -51,7 +58,7 @@ def build_graph(
         refusals=(Refusal, DossierError),
         start_in_fallback=ctx.fallback,
     )
-    return build_shell(spec, model, checkpointer)
+    return spec
 
 
 def system_prompt(ctx: UnderbossContext) -> str:

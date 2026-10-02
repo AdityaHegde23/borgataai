@@ -62,6 +62,19 @@ def make_model(ctx: UnderbossContext) -> Any:
     )
 
 
+def underboss_context(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    registry: Registry,
+    hit_id: str,
+    *,
+    fallback: bool = False,
+) -> UnderbossContext:
+    return UnderbossContext(
+        conn, settings, registry, hit_id, Budget(STEPS, TOKENS, SECONDS), fallback=fallback
+    )
+
+
 def run_tick(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -71,9 +84,7 @@ def run_tick(
     model: Any = None,
     fallback: bool = False,
 ) -> str:
-    ctx = UnderbossContext(
-        conn, settings, registry, hit_id, Budget(STEPS, TOKENS, SECONDS), fallback=fallback
-    )
+    ctx = underboss_context(conn, settings, registry, hit_id, fallback=fallback)
     if model is None and not fallback:
         from borgata.underboss.agent.tools import ALL
 

@@ -108,6 +108,35 @@ def _finish_skipped(conn: sqlite3.Connection, hit_id: str, outcome: TickOutcome)
         )
 
 
+def tick_context(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    registry: Registry,
+    hit_id: str,
+    *,
+    fallback: bool = False,
+) -> TickContext:
+    """The context one Consigliere tick is bound to (its racket, its budget)."""
+    hit = hits_repo.get(conn, hit_id)
+    if hit is None or hit.role != "consigliere" or not hit.racket_id:
+        raise ValueError(f"no consigliere tick {hit_id!r}")
+    racket = rackets_repo.get(conn, hit.racket_id)
+    assert racket is not None
+    limits = racket.settings.get("limits", {})
+    steps = int(
+        limits.get("consigliere_steps_per_tick") or settings.limits.consigliere_steps_per_tick
+    )
+    return TickContext(
+        conn,
+        settings,
+        registry,
+        racket,
+        hit_id,
+        Budget(steps, TICK_TOKENS, TICK_SECONDS),
+        fallback=fallback,
+    )
+
+
 def _run_locked(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -122,15 +151,7 @@ def _run_locked(
     steps = int(
         limits.get("consigliere_steps_per_tick") or settings.limits.consigliere_steps_per_tick
     )
-    ctx = TickContext(
-        conn,
-        settings,
-        registry,
-        racket,
-        hit_id,
-        Budget(steps, TICK_TOKENS, TICK_SECONDS),
-        fallback=fallback,
-    )
+    ctx = tick_context(conn, settings, registry, hit_id, fallback=fallback)
     if model is None and not fallback:
         model = bind(make_model(ctx))
     # The Consigliere's memory is the racket's: it lives in <racket>/.borgata/ (D-037).

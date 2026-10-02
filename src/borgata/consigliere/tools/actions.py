@@ -222,13 +222,13 @@ def _vetted_on_head(ctx: TickContext, job_id: str, t: turf_mod.Turf) -> None:
 def _freshen(ctx: TickContext, job_id: str, hit_id: str, t: turf_mod.Turf) -> bool:
     """Fetch the base and rebase the job branch onto it if it's behind; vet the result.
 
-    True if the branch was rebased (and passed vetting again). Repos without an `origin`
-    are left alone. A conflict aborts the rebase and refuses the PR."""
+    True if the branch was rebased (and passed vetting again). Local rackets rebase onto
+    their local base (D-049: work merged meanwhile otherwise makes every later review
+    conflict). A conflict aborts the rebase and refuses the PR."""
     repo = ctx.racket.racket_path
-    if not turf_mod.has_origin(repo):
-        return False
-    turf_mod.fetch_base(repo, t.base)  # a failed fetch is logged; we use what we have
-    if t.diff_base == t.base or not turf_mod.behind(t):
+    if turf_mod.has_origin(repo):
+        turf_mod.fetch_base(repo, t.base)  # a failed fetch is logged; we use what we have
+    if not turf_mod.behind(t):
         return False
     try:
         identity = gitident.identity_env(ctx.racket)
@@ -338,7 +338,7 @@ def call_sitdown(ctx: TickContext, a: CallSitdown) -> str:
     job = guards.own_job(ctx, a.job_id) if a.job_id and not _resuming(ctx) else None
     if job is not None and is_onboarding(job):
         a = a.model_copy(update={"wait": False})  # D-038: onboarding never blocks the racket
-    if not a.wait:
+    if not a.wait or ctx.no_pause:
         return _ask_without_waiting(ctx, a, job)
     p = pending(ctx)
     if p and p.get("kind") == "sitdown" and p.get("call") == ctx.current_call_id:
