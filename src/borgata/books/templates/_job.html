@@ -7,6 +7,7 @@
       <strong>{{ j.title }}</strong>
       <div class="m">
         <span class="status s-{{ j.status }}">{{ j.status | replace("_", " ") }}</span>
+        {% if j.status_at %}<span title="since {{ j.status_at | ts }} UTC">for {{ j.status_at | since }}</span>{% endif %}
         <span>p{{ j.priority }}</span>
         {% if j.critical %}<span class="badge alert">critical</span>{% endif %}
         <span>{{ "added by you" if j.source == "don" else "added by the Consigliere" }}</span>
@@ -41,7 +42,7 @@
     </div>
     {% elif j.status == "ready" and history %}
     <div class="callout"><strong>{{ icon("check") }} Your answer is in</strong>
-      <p>It's back in To do until the Consigliere picks it up, usually within a minute.</p></div>
+      <p>It's back in To do until the Consigliere picks it up on its next run (it may split it into smaller tasks first).</p></div>
     {% endif %}
 
     {% if j.description %}

@@ -701,3 +701,4 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48
 .kcard[role="button"] { cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
 .kcard[role="button"]:hover { border-color: color-mix(in srgb, var(--accent) 45%, transparent); transform: translateY(-1px); }
 .kcard[role="button"]:focus-visible { outline: none; box-shadow: var(--ring); }
+.kcard .age { font-variant-numeric: tabular-nums; color: var(--text-2); }

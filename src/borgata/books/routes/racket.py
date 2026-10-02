@@ -99,7 +99,14 @@ def review_page(request: Request, racket_id: str, job_id: str) -> Response:
     if job is None or not str(job["pr_url"] or "").startswith("local://"):
         raise actions.BooksError("no local review for that job")
     return render(
-        request, "review.html", {"racket": racket, "job": job, "review": review.load(job["pr_url"])}
+        request,
+        "review.html",
+        {
+            "racket": racket,
+            "job": job,
+            "review": review.load(job["pr_url"]),
+            "blockers": review.blockers(job["pr_url"]),
+        },
     )
 
 
