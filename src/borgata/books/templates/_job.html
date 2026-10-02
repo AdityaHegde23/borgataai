@@ -142,7 +142,9 @@
       hx-post="/r/{{ racket.id }}/jobs/{{ j.id }}/delete" hx-target="#kanban-wrap" hx-swap="outerHTML"
       hx-confirm="Delete “{{ j.title }}”?" hx-on::after-request="borgataClose('job-dialog')">Delete task</button>
     <span class="spacer"></span>
-    {% if j.pr_url and j.pr_url.startswith("local://") %}<a class="button sm primary" href="/r/{{ racket.id }}/review/{{ j.id }}">Review changes</a>
-    {% elif j.pr_url %}<a class="button sm" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">Open PR ↗</a>{% endif %}
+    {% set local = j.pr_url and j.pr_url.startswith("local://") %}
+    {% if j.status == "in_review" and local %}<a class="button sm primary" href="/r/{{ racket.id }}/review/{{ j.id }}">Review changes</a>
+    {% elif j.status == "in_review" and j.pr_url %}<a class="button sm" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">Open PR ↗</a>
+    {% elif j.pr_url and not local %}<a class="button sm ghost" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">PR ↗</a>{% endif %}
   </div>
 </div>

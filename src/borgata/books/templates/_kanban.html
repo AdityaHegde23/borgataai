@@ -38,8 +38,9 @@
         {% if j.waits %}<span class="badge" title="starts by itself once these finish">{{ j.waits.split(";")[0] }}</span>{% endif %}
         {% if j.lane %}<span class="badge{% if j.lane.startswith('running') %} live{% endif %}">{{ j.lane }}</span>{% endif %}
       </div>
-      {% if j.local_review %}<a class="button sm primary" href="/r/{{ racket.id }}/review/{{ j.id }}">Review changes</a>
-      {% elif j.pr_url %}<a class="button sm" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">Open PR ↗</a>{% endif %}
+      {% if j.status == "in_review" and j.local_review %}<a class="button sm primary" href="/r/{{ racket.id }}/review/{{ j.id }}">Review changes</a>
+      {% elif j.status == "in_review" and j.pr_url %}<a class="button sm" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">Open PR ↗</a>
+      {% elif j.status == "done" and j.pr_url and not j.local_review %}<a class="small muted" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">PR ↗</a>{% endif %}
     </div>
     {% else %}
     <div class="kempty">{% if col.key == "todo" %}Nothing to do — add a task.{% else %}—{% endif %}</div>

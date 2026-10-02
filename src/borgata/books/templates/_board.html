@@ -5,7 +5,7 @@
       <span class="status s-{{ job.status }}">{{ job.status | replace("_", " ") }}</span>
       <span>p{{ job.priority }}</span>
       {% if job.crew_used %}<span>{{ job.crew_used }}</span>{% endif %}
-      {% if job.pr_url %}<a href="{{ job.pr_url | web_url }}" rel="noopener" target="_blank">PR</a>{% endif %}
+      {% if job.pr_url and job.status == "in_review" and not job.pr_url.startswith("local://") %}<a href="{{ job.pr_url | web_url }}" rel="noopener" target="_blank">PR</a>{% endif %}
     </span>
   </li>
 {%- endmacro %}
