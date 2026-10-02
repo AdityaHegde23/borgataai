@@ -459,3 +459,17 @@ def test_sitdown_questions_are_formatted(books: Books) -> None:
     add_sitdown(books.conn, "s-1", "alpha", question="Calls: (1) Python or Node? (2) CLI or SDK?")
     page = books.get("/r/alpha").text
     assert "<li>Python or Node?</li>" in page
+
+
+def test_review_button_only_while_in_review(books: Books) -> None:
+    for title in ("Waiting", "Done", "Retrying"):
+        books.post("/r/alpha/jobs", {"title": title})
+    url = "local:///tmp/x?base=main#agent/j"
+    for title, status in (("Waiting", "in_review"), ("Done", "done"), ("Retrying", "vetting")):
+        books.conn.execute(
+            "UPDATE jobs SET status = ?, pr_url = ? WHERE title = ?", (status, url, title)
+        )
+    kanban = books.get("/r/alpha/fragments/kanban").text
+    assert kanban.count("Review changes") == 1
+    done = books.conn.execute("SELECT id FROM jobs WHERE title = 'Done'").fetchone()[0]
+    assert "Review changes" not in books.get(f"/r/alpha/jobs/{done}").text

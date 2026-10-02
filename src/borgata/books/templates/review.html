@@ -15,7 +15,10 @@
   </section>
   <section class="panel">
     <h2>Decision</h2>
-    {% if blockers %}
+    {% if job.status != "in_review" %}
+    <div class="callout"><strong>{{ icon("check") }} Not waiting for review</strong>
+      <p class="small">This task is {{ job.status | replace("_", " ") }}{% if job.status == "done" %} — it was already merged{% endif %}. This page shows its last changes for reference.</p></div>
+    {% elif blockers %}
     <div class="callout warn">
       <strong>{{ icon("alert") }} Can't merge yet</strong>
       {% for b in blockers %}<p class="small">{{ b }}</p>{% endfor %}
