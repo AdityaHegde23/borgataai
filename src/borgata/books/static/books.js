@@ -260,5 +260,8 @@
   function home() { greet(); countUp(); typewrite(); wireComposer(); scrollThreads(); }
 
   document.addEventListener("DOMContentLoaded", () => { boot(); home(); });
-  document.addEventListener("htmx:afterSwap", () => { wireDropzones(); colourDiffs(); home(); });
+  document.addEventListener("htmx:afterSwap", (e) => {
+    wireDropzones(); colourDiffs(); home();
+    if (e.detail.target && e.detail.target.id === "job-body") borgataOpen("job-dialog");  // task pop-up
+  });
 })();

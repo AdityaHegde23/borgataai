@@ -177,6 +177,25 @@ def set_flags(
     return back(f"/r/{racket_id}?ok={quote(note)}#settings")
 
 
+@router.get("/jobs/{job_id}", response_class=HTMLResponse)
+def job_detail(request: Request, racket_id: str, job_id: str) -> Response:
+    with db(request) as conn:
+        racket = actions.get_racket(conn, racket_id)
+        detail = queries.job_detail(conn, racket_id, job_id)
+    if detail is None:
+        raise actions.NotFoundError(f"no job {job_id!r} in {racket_id!r}")
+    return render(request, "_job.html", {"racket": racket, **detail})
+
+
+@router.post("/jobs/{job_id}/send-back")
+def send_back_job(
+    request: Request, racket_id: str, job_id: str, note: Annotated[str, Form()]
+) -> Response:
+    with db(request) as conn:
+        actions.send_back_job(conn, racket_id, job_id, note)
+    return back(f"/r/{racket_id}?ok={quote('Sent back to the Consigliere')}#board")
+
+
 @router.post("/jobs/{job_id}/delete")
 def delete_job(request: Request, racket_id: str, job_id: str) -> Response:
     with db(request) as conn:

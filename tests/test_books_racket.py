@@ -334,3 +334,57 @@ def test_dismiss_a_sitdown(books: Books) -> None:
     assert books.whispers("sitdown_dismissed")
     assert "What should we build first?" not in books.get("/r/alpha").text
     assert books.post("/r/alpha/sitdowns/s-1/dismiss", {}).status_code == 404
+
+
+def test_task_popup_shows_why_it_is_blocked_and_its_runs(books: Books) -> None:
+    from borgata.db import kickups
+
+    books.post("/r/alpha/jobs", {"title": "Begin CLI", "description": "Build **begin**"})
+    job_id = books.conn.execute("SELECT id FROM jobs").fetchone()[0]
+    books.conn.execute("UPDATE jobs SET status = 'blocked' WHERE id = ?", (job_id,))
+    kickups.add(
+        books.conn,
+        "alpha",
+        "blocked",
+        "Begin CLI: obsolete after plan v0.2",
+        metrics={"job_id": job_id},
+    )
+    add_hit(books.conn, "h-run1", "alpha", "running", job_id=job_id)
+    page = books.get(f"/r/alpha/jobs/{job_id}")
+    assert page.status_code == 200
+    for text in (
+        "Why it needs you",
+        "obsolete after plan v0.2",
+        "<strong>begin</strong>",
+        "Happening now",
+        "/fragments/hits/h-run1/log",
+        "Send back",
+        "Delete task",
+    ):
+        assert text in page.text, text
+    assert f'hx-get="/r/alpha/jobs/{job_id}"' in books.get("/r/alpha/fragments/kanban").text
+    assert books.get("/r/alpha/jobs/j-nope").status_code == 404
+
+
+def test_send_back_a_blocked_task_with_a_note(books: Books) -> None:
+    books.post("/r/alpha/jobs", {"title": "Begin CLI"})
+    job_id = books.conn.execute("SELECT id FROM jobs").fetchone()[0]
+    assert books.post(f"/r/alpha/jobs/{job_id}/send-back", {"note": "x"}).status_code == 400
+    books.conn.execute("UPDATE jobs SET status = 'blocked' WHERE id = ?", (job_id,))
+    res = books.post(f"/r/alpha/jobs/{job_id}/send-back", {"note": "Fold it into Phase 1"})
+    assert res.status_code == 303
+    assert books.conn.execute("SELECT status FROM jobs").fetchone()[0] == "ready"
+    note = books.conn.execute(
+        "SELECT value FROM family WHERE key = ?", (f"don_note:{job_id}",)
+    ).fetchone()[0]
+    assert note == "Fold it into Phase 1" and books.whispers("job_sent_back")
+
+
+def test_answered_task_says_so_on_the_board(books: Books) -> None:
+    books.post("/r/alpha/jobs", {"title": "Start"})
+    job_id = books.conn.execute("SELECT id FROM jobs").fetchone()[0]
+    add_sitdown(books.conn, "s-1", "alpha", job_id=job_id)
+    books.post("/r/alpha/sitdowns/s-1/answer", {"answer": "go"})
+    books.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (job_id,))
+    assert "answered · next up" in books.get("/r/alpha/fragments/kanban").text
+    assert "Your answer is in" in books.get(f"/r/alpha/jobs/{job_id}").text

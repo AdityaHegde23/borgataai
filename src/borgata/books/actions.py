@@ -513,3 +513,21 @@ def delete_job(conn: sqlite3.Connection, racket_id: str, job_id: str) -> None:
         ledger.write(conn, ACTOR, "job_deleted", racket_id=racket_id, job_id=job_id, detail=detail)
         whispers.add(conn, "job_deleted", racket_id=racket_id, job_id=job_id)
     log.info("books_job_deleted", racket=racket_id, job=job_id, **detail)
+
+
+def send_back_job(conn: sqlite3.Connection, racket_id: str, job_id: str, note: str) -> None:
+    """A blocked or failed task goes back to the Consigliere with Don's note (D-040)."""
+    note = note.strip()
+    if not note or len(note) > TEXT_MAX:
+        raise BooksError(f"a note must be 1 to {TEXT_MAX} characters")
+    with transaction(conn):
+        _live_racket(conn, racket_id)
+        job = jobs_repo.get(conn, job_id)
+        if job is None or job.racket_id != racket_id:
+            raise NotFoundError(f"no job {job_id!r} in {racket_id!r}")
+        if job.status not in ("blocked", "failed"):
+            raise BooksError(f"only a blocked or failed task can be sent back (it is {job.status})")
+        jobs_repo.set_status(conn, job_id, "ready")
+        family.put(conn, f"don_note:{job_id}", note)
+        ledger.write(conn, ACTOR, "job_sent_back", racket_id=racket_id, job_id=job_id)
+        whispers.add(conn, "job_sent_back", racket_id=racket_id, job_id=job_id)

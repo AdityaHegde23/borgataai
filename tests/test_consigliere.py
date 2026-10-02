@@ -419,3 +419,23 @@ def test_dismissed_onboarding_question_is_reported_once(family: Family) -> None:
     again = Script(call("end_tick", summary="s"))
     tick(family, again)
     assert "Don't ask them again" not in str(again.seen[0][1].content)
+
+
+def test_drop_job_only_for_the_consiglieres_own_jobs(family: Family) -> None:
+    dons = family.job()  # source 'don'
+    mine = family.job(source="consigliere", title="Old plan")
+    model = Script(
+        call("drop_job", job_id=dons.id, reason="obsolete"),
+        call("drop_job", job_id=mine.id, reason="replaced by Phase 1"),
+        call("mark_blocked", job_id=dons.id, reason="obsolete after plan v0.2"),
+        call("end_tick", summary="s"),
+    )
+    tick(family, model)
+    results = tool_results(model)
+    assert "only he deletes it" in results[0]
+    assert job_status(family, mine.id) == "cancelled"
+    assert job_status(family, dons.id) == "blocked"
+    kick = family.db.execute(
+        "SELECT metrics FROM kickups WHERE kind = 'blocked' ORDER BY created_at DESC"
+    ).fetchone()
+    assert dons.id in kick["metrics"]

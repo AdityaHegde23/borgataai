@@ -679,3 +679,25 @@ h1 svg.i, h2 svg.i { width: 18px; height: 18px; margin-right: 4px; color: var(--
 .learning.asks { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: linear-gradient(90deg, var(--warn-soft), transparent 70%); }
 .learning strong { display: block; font-size: 13.5px; }
 .sitdown .history { margin: 4px 0 10px; } .sitdown .history .thread { max-height: 320px; padding-top: 8px; }
+
+/* ---------- task pop-up (D-040) ---------- */
+dialog.wide { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; }
+.jobview { display: flex; flex-direction: column; max-height: calc(100vh - 48px); }
+.jobview .dbody { overflow-y: auto; gap: 18px; }
+.jobview .dhead { position: sticky; top: 0; background: var(--surface); z-index: 1; align-items: flex-start; }
+.jv-title strong { font-size: 16px; letter-spacing: -0.01em; }
+.jv-title .m { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.jobview section h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.callout { padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--surface-2); display: grid; gap: 6px; }
+.callout p { margin: 0; }
+.callout strong { display: flex; gap: 6px; align-items: center; }
+.callout.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-soft); }
+.runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.runs li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--line-2); display: grid; gap: 6px; font-size: 13px; }
+.timeline li { position: relative; }
+.timeline li::before { content: ""; position: absolute; left: -17px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.timeline .when { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; margin-right: 6px; }
+.kcard[role="button"] { cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
+.kcard[role="button"]:hover { border-color: color-mix(in srgb, var(--accent) 45%, transparent); transform: translateY(-1px); }
+.kcard[role="button"]:focus-visible { outline: none; box-shadow: var(--ring); }

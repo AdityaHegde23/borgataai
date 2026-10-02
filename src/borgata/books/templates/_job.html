@@ -1,0 +1,108 @@
+{% from "_icons.html" import icon %}
+{% set j = job %}
+<div id="job-view" class="jobview"
+     hx-get="/r/{{ racket.id }}/jobs/{{ j.id }}" hx-trigger="sse:ledger[!this.contains(document.activeElement)]" hx-swap="outerHTML">
+  <div class="dhead">
+    <div class="jv-title">
+      <strong>{{ j.title }}</strong>
+      <div class="m">
+        <span class="status s-{{ j.status }}">{{ j.status | replace("_", " ") }}</span>
+        <span>p{{ j.priority }}</span>
+        {% if j.critical %}<span class="badge alert">critical</span>{% endif %}
+        <span>{{ "added by you" if j.source == "don" else "added by the Consigliere" }}</span>
+        {% if j.crew_used %}<span>{{ j.crew_used }} crew</span>{% endif %}
+        {% if j.attempts %}<span>{{ j.attempts }} {{ "try" if j.attempts == 1 else "tries" }}</span>{% endif %}
+        {% if j.ticket %}<span class="mono">{{ j.ticket }}</span>{% endif %}
+        {% if live %}<span class="live-dot"></span><span>live</span>{% endif %}
+      </div>
+    </div>
+    <span class="spacer"></span>
+    <button class="ghost sm" type="button" onclick="borgataClose('job-dialog')">Close</button>
+  </div>
+  <div class="dbody">
+    {% if reason %}
+    <div class="callout warn">
+      <strong>{{ icon("alert") }} Why it needs you</strong>
+      <p>{{ reason }}</p>
+      {% if j.status in ("blocked", "failed") %}
+      <form method="post" action="/r/{{ racket.id }}/jobs/{{ j.id }}/send-back" class="stack" style="gap: 6px">
+        <textarea name="note" rows="2" required placeholder="Tell the Consigliere what to do instead…"></textarea>
+        <div class="row"><span class="spacer"></span><button class="primary sm">Send back</button></div>
+      </form>
+      {% endif %}
+    </div>
+    {% elif j.status in ("blocked", "failed") %}
+    <div class="callout warn"><strong>{{ icon("alert") }} Stopped</strong>
+      <p>No reason was recorded. Send it back with a note, or delete it.</p>
+      <form method="post" action="/r/{{ racket.id }}/jobs/{{ j.id }}/send-back" class="stack" style="gap: 6px">
+        <textarea name="note" rows="2" required placeholder="Tell the Consigliere what to do…"></textarea>
+        <div class="row"><span class="spacer"></span><button class="primary sm">Send back</button></div>
+      </form>
+    </div>
+    {% elif j.status == "ready" and history %}
+    <div class="callout"><strong>{{ icon("check") }} Your answer is in</strong>
+      <p>It's back in To do until the Consigliere picks it up, usually within a minute.</p></div>
+    {% endif %}
+
+    {% if j.description %}
+    <section><h4>Details</h4><div class="prose small">{{ j.description | md }}</div></section>
+    {% endif %}
+
+    {% if open_sitdowns or history %}
+    <section><h4>Questions</h4>
+      <div class="thread">
+        {% for h in history %}
+        <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble">{{ h.question }}</div><div class="when">{{ h.created_at | ts }}</div></div></div>
+        <div class="msg you"><div class="bubble">{{ h.answer }}</div><div class="when">{{ h.answered_at | ts }}</div></div>
+        {% endfor %}
+        {% for s in open_sitdowns %}
+        <div class="msg them"><div class="orb sm" aria-hidden="true"></div><div><div class="bubble">{{ s.question }}</div><div class="when">{{ s.created_at | ts }} · waiting for you</div></div></div>
+        {% endfor %}
+      </div>
+      {% for s in open_sitdowns %}
+      <form method="post" action="/r/{{ racket.id }}/sitdowns/{{ s.id }}/answer" class="stack" style="gap: 6px; margin-top: 8px">
+        {% if s.options %}<div class="options">{% for o in s.options %}
+          <button type="button" class="option" onclick="this.form.answer.value = this.dataset.v" data-v="{{ o }}">{{ o }}</button>{% endfor %}</div>{% endif %}
+        <textarea name="answer" rows="2" required placeholder="Your answer"></textarea>
+        <div class="row">
+          <button class="ghost sm" formaction="/r/{{ racket.id }}/sitdowns/{{ s.id }}/dismiss" formnovalidate>Dismiss</button>
+          <span class="spacer"></span><button class="primary sm">Answer</button></div>
+      </form>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if live_hit %}
+    <section><h4>{{ icon("activity") }} Happening now</h4>
+      <div hx-get="/fragments/hits/{{ live_hit.id }}/log" hx-trigger="load" hx-swap="outerHTML"><p class="muted small">Loading the live log…</p></div>
+    </section>
+    {% endif %}
+
+    {% if hits %}
+    <section><h4>Runs</h4>
+      <ul class="runs">
+        {% for h in hits %}
+        <li><a href="/hits/{{ h.id }}" class="mono">{{ h.id }}</a>
+          <span class="status h-{{ h.status }}">{{ h.status }}</span>
+          <span class="muted small">{{ h.crew or "–" }} · {{ h.model }} · {{ h.started_at | ts }}{% if h.exit_reason %} · {{ h.exit_reason[:80] }}{% endif %}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
+    <section><h4>Timeline</h4>
+      <ol class="timeline">
+        {% for e in timeline %}<li><span class="when">{{ e.at | ts }}</span> {{ e.what }}{% if e.who != "don" and e.who != "books" %} <span class="muted small">· {{ e.who.split(":")[0] }}</span>{% endif %}</li>
+        {% else %}<li class="muted small">Nothing yet.</li>{% endfor %}
+      </ol>
+    </section>
+  </div>
+  <div class="dfoot">
+    <button class="danger sm" type="button"
+      hx-post="/r/{{ racket.id }}/jobs/{{ j.id }}/delete" hx-target="#kanban-wrap" hx-swap="outerHTML"
+      hx-confirm="Delete “{{ j.title }}”?" hx-on::after-request="borgataClose('job-dialog')">Delete task</button>
+    <span class="spacer"></span>
+    {% if j.pr_url and j.pr_url.startswith("local://") %}<a class="button sm primary" href="/r/{{ racket.id }}/review/{{ j.id }}">Review changes</a>
+    {% elif j.pr_url %}<a class="button sm" href="{{ j.pr_url | web_url }}" target="_blank" rel="noopener">Open PR ↗</a>{% endif %}
+  </div>
+</div>

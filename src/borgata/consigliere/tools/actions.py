@@ -278,9 +278,37 @@ def mark_blocked(ctx: TickContext, a: MarkBlocked) -> str:
             "blocked",
             f"{job.title}: {a.reason}",
             urgency="high" if job.critical else "normal",
+            metrics={"job_id": job.id},  # the Books show the reason on the task (D-040)
         )
         ledger.write(ctx.conn, ctx.actor, "job_blocked", racket_id=ctx.racket.id, job_id=job.id)
     return f"{job.id} blocked"
+
+
+class DropJob(BaseModel):
+    job_id: str
+    reason: str = Field(max_length=500)
+
+
+def drop_job(ctx: TickContext, a: DropJob) -> str:
+    """Close a job you created that is obsolete or replaced. Don's own jobs are his to
+    delete: for those, mark_blocked with the reason (he sees it on the task)."""
+    job = guards.own_job(ctx, a.job_id)
+    if job.source == "don":
+        raise guards.GuardError(
+            "Don added this job; only he deletes it. mark_blocked with the reason instead"
+        )
+    guards.clean_text(ctx, a.reason, "reason", 500)
+    with transaction(ctx.conn):
+        jobs_repo.set_status(ctx.conn, job.id, "cancelled")
+        kickups.add(
+            ctx.conn,
+            ctx.racket.id,
+            "progress",
+            f"Dropped {job.title}: {a.reason}",
+            metrics={"job_id": job.id},
+        )
+        ledger.write(ctx.conn, ctx.actor, "job_dropped", racket_id=ctx.racket.id, job_id=job.id)
+    return f"{job.id} dropped"
 
 
 # ------------------------------------------------------------------ sit-downs
@@ -464,7 +492,18 @@ TOOLS = [
     ),
     Tool("retry", "Send the Capo again on a failed job, with feedback.", Retry, retry),
     Tool("open_pr", "Push the branch and open a PR (vetting must have passed).", OpenPr, open_pr),
-    Tool("mark_blocked", "Give up on a job, with the reason.", MarkBlocked, mark_blocked),
+    Tool(
+        "mark_blocked",
+        "Stop on a job that needs Don, with the reason he'll see on it.",
+        MarkBlocked,
+        mark_blocked,
+    ),
+    Tool(
+        "drop_job",
+        "Close a job you created that is obsolete or replaced (not Don's jobs).",
+        DropJob,
+        drop_job,
+    ),
     Tool(
         "call_sitdown",
         "Ask Don a question. wait=true (default) pauses this racket until he answers; "
