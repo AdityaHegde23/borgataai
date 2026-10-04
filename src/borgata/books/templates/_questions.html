@@ -1,4 +1,5 @@
-<div id="questions" class="thread" hx-get="/fragments/questions" hx-trigger="sse:ledger" hx-swap="outerHTML">
+<div id="questions" class="thread" hx-get="/fragments/questions" hx-trigger="sse:ledger" hx-swap="outerHTML"
+     data-sig="{% for q in questions %}{{ q.id }}{{ '+' if q.answer else '-' }}{% endfor %}">
   {% for q in questions | reverse %}
   <div class="qa">
     <div class="msg you"><div class="bubble">{{ q.question }}</div><div class="when">{{ q.created_at | ts }}</div></div>

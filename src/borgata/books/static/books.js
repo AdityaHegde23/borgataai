@@ -245,9 +245,35 @@
     });
   }
 
+  // Chat threads open at their latest message once; after that a refresh never moves them
+  // unless a message arrived while the reader was already at the bottom.
   function scrollThreads() {
-    document.querySelectorAll(".thread").forEach((t) => { t.scrollTop = t.scrollHeight; });
+    document.querySelectorAll(".thread:not([data-scrolled])").forEach((t) => {
+      t.dataset.scrolled = "1";
+      t.scrollTop = t.scrollHeight;
+    });
   }
+
+  const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  const threadState = {};
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const old = e.detail.target;
+    if (!old || !old.classList || !old.classList.contains("thread") || !old.id) return;
+    const sig = (e.detail.serverResponse || "").match(/data-sig="([^"]*)"/);
+    if (sig && old.dataset.sig === sig[1]) { e.detail.shouldSwap = false; return; }  // nothing new
+    const asked = e.detail.requestConfig && e.detail.requestConfig.verb === "post";  // Don just asked
+    threadState[old.id] = { top: old.scrollTop, stick: asked || atBottom(old) };
+  });
+  document.addEventListener("htmx:afterSettle", () => {
+    Object.entries(threadState).forEach(([id, st]) => {
+      const t = document.getElementById(id);
+      delete threadState[id];
+      if (!t) return;
+      t.dataset.scrolled = "1";
+      if (st.stick) t.scrollTo({ top: t.scrollHeight, behavior: motion ? "smooth" : "auto" });
+      else t.scrollTop = st.top;
+    });
+  });
 
   // Close top-bar popovers on an outside click or Escape.
   document.addEventListener("click", (e) => {
