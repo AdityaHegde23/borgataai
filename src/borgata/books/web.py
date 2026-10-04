@@ -169,4 +169,13 @@ templates.env.filters.update(
     since=fmt_since,
     agent=fmt_agent_text,
 )
-templates.env.globals["asset_v"] = _asset_version()
+
+
+class _AssetVersion:
+    """Rendered as `?v=…`; read on every page so an edited file busts caches without a restart."""
+
+    def __str__(self) -> str:
+        return _asset_version()
+
+
+templates.env.globals["asset_v"] = _AssetVersion()
