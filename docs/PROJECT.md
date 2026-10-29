@@ -24,7 +24,7 @@ Agents do the work around the clock. Don gets a high-level picture of what's hap
 
 - Not running production workloads. Existing schedulers and pipelines keep doing that.
 - Not a replacement for CI/CD. The racket's existing CI stays the CI.
-- Not a general chat assistant.
+- Not an open chatbot. An Audience (§8.10) is one bounded question and answer, then the mic goes back to waiting.
 - **No autonomous merges or deployments. Ever.** Agents open PRs; Don approves.
 
 ---
@@ -82,7 +82,7 @@ One role, two layers. The **engine** keeps the family running even when no model
 - Keeps its own **Underboss dossier**: the current cross-racket picture, its decisions, and what it has learned about how Don wants things run (§7.4).
 - Reads kick-ups and the Books' state, works out what's latest and what matters, and acts downward through tools: sends **orders** to Consiglieres, wakes them, pauses/resumes rackets, boosts a racket in the queue, raises family-level sit-downs for Don.
 - Writes the Morning Word (§8.8) and words P1 messages after the engine has fired them (template fallback).
-- Later: answers Don's "what's going on?" questions over kick-ups and its dossier.
+- Answers Don's questions: typed on the Books, or spoken in an Audience (§8.10). His name is Jimmy.
 - Details: §8.9.
 
 **Family rules (in `config/underboss/`):**
@@ -164,6 +164,8 @@ One role, two layers. The **engine** keeps the family running even when no model
 |---|---|---|
 | Underboss engine | launchd daemon, `KeepAlive` | Single writer for dispatch decisions; 60 s tick |
 | Underboss agent | Invoked by the engine (§8.9) | Short-lived ticks; state in checkpoints + its dossier |
+| Audience | launchd daemon, `KeepAlive` (§8.10) | Jimmy's ear and mouth. One question at a time; the model runs as an Underboss hit |
+| Jimmy digest | launchd, daily at 03:30 (`docs/jimmy/`) | Folds the day's exchanges into Jimmy's notebook and memory book |
 | Lookout | launchd daemon, separate | Checks Underboss heartbeat; P1 if stale |
 | Recruiter | Library (enlist) + launchd daily check | `borgata enlist <path>`, `borgata recruit` |
 | Consigliere runtime | Invoked by the Underboss per tick | Short-lived; state in checkpoints |
@@ -236,14 +238,26 @@ Designed for a single Apple Silicon Mac with plenty of unified memory (e.g. 48 G
 ### 6.2 Ollama (native, never in Docker: no Metal passthrough)
 
 ```bash
-launchctl setenv OLLAMA_KEEP_ALIVE -1
-launchctl setenv OLLAMA_MAX_LOADED_MODELS 2
-launchctl setenv OLLAMA_NUM_PARALLEL 4
-launchctl setenv OLLAMA_FLASH_ATTENTION 1
+launchctl setenv OLLAMA_KEEP_ALIVE 10m
+launchctl setenv OLLAMA_MAX_LOADED_MODELS 2      # qwen + nomic-embed-text
+launchctl setenv OLLAMA_NUM_PARALLEL 2           # = local_capo_lanes + local_agent_lanes (D-059)
+launchctl setenv OLLAMA_CONTEXT_LENGTH 65536     # = [crews.local] num_ctx
+launchctl setenv OLLAMA_FLASH_ATTENTION 1        # required for a quantized KV cache
 launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0
 ```
 
-**Memory watch-out:** KV cache is allocated for roughly `num_ctx × NUM_PARALLEL`. Claude Code needs a large context (≥ 64k) because of its system prompt and tool definitions. With the dense 27B model at 64k, `NUM_PARALLEL 4` may not fit. Measure with `ollama ps`; drop the coding model to 2 parallel slots if needed.
+Restart the Ollama app after changing these.
+
+**Memory budget (48 GB example, D-059).** KV cache is allocated for `num_ctx × NUM_PARALLEL`, and macOS lets the GPU wire about 75% of unified memory (~36 GB on 48 GB). Claude Code needs ≥ 64k context for its system prompt and tool definitions. Estimates for the dense 27B model (Q4_K_M, ~17 GB weights):
+
+| Slots × context | KV cache | Total | Fits 36 GB? |
+|---|---|---|---|
+| 1 × 64k, f16 | ~16 GB | ~33 GB | yes |
+| 2 × 64k, f16 | ~32 GB | ~49 GB | no |
+| **2 × 64k, q8_0** | **~16 GB** | **~33 GB** | **yes (default)** |
+| 4 × 64k, q8_0 | ~32 GB | ~49 GB | no |
+
+Two slots is the ceiling on 48 GB: one for the local Capo lane and one for the local agent lane (Consigliere ticks, Underboss ticks and Jimmy's Audience turns share it). The engine's lanes in `[engine]` must not add up to more than `NUM_PARALLEL`, or the extra request waits inside Ollama where the engine can't see it. Parallel slots don't double speed: generation is memory-bandwidth bound, so two streams give roughly 1.3–1.6× total output, each stream slower. Check with `ollama ps` under load: `PROCESSOR` must read `100% GPU`; any CPU share means the cache spilled, so drop to `NUM_PARALLEL 1` and `local_agent_lanes = 0`.
 
 ### 6.3 Models
 
@@ -555,6 +569,8 @@ Other raw sources are referenced, not copied: the racket repo (and its optional 
 
 **Underboss dossier** (`<dossiers_root>/underboss/`, namespace `underboss`, owned by the Underboss agent): the same wiki pattern, with pages such as the cross-racket picture, orders given and why, and how Don likes things run. Its only sources are kick-ups, the Books' state and Don's input, so it never holds racket internals.
 
+**Notebook** (`<dossiers_root>/notebook/`, namespace `notebook`): Jimmy's private notes about Don. Same wiki pattern. The scheduled Underboss tick, the Morning Word and orders never read or write it (§8.10).
+
 **Guards (in code):** the namespace is bound when tools are built; links can't leave the namespace; Omertà scans every write; pages are size-capped; `raw/` is read-only to every agent; no secrets, ever.
 
 ---
@@ -732,7 +748,7 @@ Don adds rackets; Borgata never picks up a folder on its own.
 
 ### 8.9 Underboss agent tick
 
-The engine wakes the agent: each morning (Morning Word), when a kick-up is `blocked`, `risk`, `sitdown_required` or urgency `high`, after a P1 fires (to word it), when Don asks a question on the Books, and every 4 h otherwise. Same guarded-shell pattern as the Consigliere (§8.2): `muster → agent ⇄ guarded tools → wrap_up`, with checkpoints in `data/checkpoints.db` under `thread_id = "underboss"`.
+The engine wakes the agent: each morning (Morning Word), when a kick-up is `blocked`, `risk`, `sitdown_required` or urgency `high`, after a P1 fires (to word it), when Don asks a question on the Books (`questions.channel = 'books'`), and every 4 h otherwise. An open Audience question is not one of these; it takes its own turn (§8.10) and does not reset this schedule. Same guarded-shell pattern as the Consigliere (§8.2): `muster → agent ⇄ guarded tools → wrap_up`, with checkpoints in `data/checkpoints.db` under `thread_id = "underboss"`.
 
 | Tool | Does | Guard (enforced in code) |
 |---|---|---|
@@ -745,9 +761,14 @@ The engine wakes the agent: each morning (Morning Word), when a kick-up is `bloc
 | `boost_racket(racket_id, hours)` | Temporary queue boost | Can't change Don's priority flags |
 | `raise_family_sitdown(question, options, urgency)` | Ask Don something at family level (table `family_sitdowns`, home page) | Can't include racket internals it never saw |
 | `write_morning_word(text)` / `word_p1(wire_id, text)` | Publish the briefing / fill a fired P1's text | Can't create, suppress or delay a P1 |
+| `web_search` / `web_read` | Look up the live web, then read one public https page | Only while Don has an open question; Omertà on the query and the page; at most 4 lookups a turn; the query leaves the machine |
 | `end_tick(summary)` | Finish | — |
 
-Budgets and fallback as for the Consigliere. If the model is down, the engine carries on alone: templated Morning Word, templated P1 text, no orders.
+Budgets and fallback as for the Consigliere. If the model is down, the engine carries on alone: templated Morning Word, templated P1 text, no orders. `answer_don` refuses a row whose channel is `audience`.
+
+### 8.10 Audience
+
+Don holds an Audience with Jimmy, the Underboss's name: always-on listening, one question, one answer. Jimmy has his own spec, decisions and roadmap in [`docs/jimmy/`](jimmy/README.md), so he can move and grow apart from the coding family. What the family guarantees him: an Audience turn is a hit with `role = 'underboss'` on the one agent lane, his tools are guarded in code, his notebook is a dossier namespace the scheduled tick cannot read, and he never reads a racket's dossier or turf.
 
 ---
 
@@ -773,7 +794,7 @@ All values configurable in `config/borgata.toml`.
 | Stale racket | no progress for 24 h with open jobs | Kick up `risk` |
 | The Bank (Claude weekly allowance) | Claude Code's own `rate_limit_event` (seven-day utilization, reset time) | Closed at ≥ 95% or on a limit rejection; reopens at the reset. While closed: no upgrades, optional Claude work runs locally, Claude-floor work waits; P1 if P1 work is waiting (D-004) |
 | Lay low (global pause) | `borgata lay-low` or Books toggle | Stop dispatch; running hits finish, or are killed with `--now` |
-| Stop / start (free the laptop) | `borgata stop` / `borgata start` | Stop pauses everything and shuts the daemons down (Lookout quiet); start resumes, interrupted Capos continue their sessions (D-023) |
+| Stop / start (free the laptop) | `borgata stop` / `borgata start` | Stop pauses everything and shuts the daemons down (Lookout and the Audience quiet); start resumes, interrupted Capos continue their sessions (D-023) |
 | Racket pause | Books toggle or Underboss decision | No new work for that racket |
 
 **Queue ordering:** racket priority (P1 first) → job priority → deadline → age. The starvation guard lets a P4 racket progress eventually.
@@ -1067,7 +1088,7 @@ Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,b
 - First real replay 2026-09-25 (`bench/reports/`, job: add `job add`/`job list` CLI): plain local 1634 s vetted; plain Claude 104 s vetted, $0.49; Borgata with Qwen as Consigliere 1503 s → PR, vetting passed, wrote a dossier page; Borgata fallback 1325 s → PR. All local runs $0. Convention match was low (4–12%) because the real commit also touched unrelated files; prefer single-purpose commits as cases.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
-- [ ] Real memory headroom: `num_ctx` and `NUM_PARALLEL` for `qwen3.8:27b` with 2 concurrent local hits plus agent ticks.
+- [ ] Real memory headroom: confirm D-059's estimate (`NUM_PARALLEL 2`, 64k, `q8_0`) with `ollama ps` while a local Capo and an agent tick run together.
 - [x] How a Claude-crew Consigliere or Underboss agent authenticates: Keychain API key via `langchain-anthropic`, else the tick runs on the local crew (D-011). Capo hits use Claude Code's own auth.
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.
@@ -1085,7 +1106,10 @@ Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,b
 |---|---|
 | Borgata | The whole system (the family) |
 | Don | The human owner |
-| Underboss | Top of the family: deterministic engine + agent with its own dossier |
+| Underboss | Top of the family: deterministic engine + agent with its own dossier. His name is Jimmy |
+| Jimmy | The Underboss's name. Don addresses him that way; the role stays Underboss |
+| Audience | One spoken question and answer with Jimmy (§8.10) |
+| Notebook | Jimmy's private notes about Don · namespace `notebook` |
 | Order | An instruction from the Underboss agent to one Consigliere |
 | Consigliere | Per-racket agent (PM/architect) |
 | Capo | One Claude Code headless run for one job |

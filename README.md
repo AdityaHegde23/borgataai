@@ -46,7 +46,7 @@ Borgata is run like a crime family. The names are fun, but each one maps to a pl
 | Role | What it is | What it does |
 |---|---|---|
 | **Don** | You | Add projects, add tasks, answer questions, merge PRs |
-| **Underboss** | Deterministic engine + an agent | Runs the queue, timeouts, retries and alerts; writes the Morning Word; answers "what's going on?" |
+| **Underboss** | Deterministic engine + an agent named Jimmy | Runs the queue, timeouts, retries and alerts; writes the Morning Word; answers when Don says "Jimmy" or asks on the Books |
 | **Consigliere** | One agent per project | Plans, splits jobs, writes contracts, picks a crew, reviews results, opens PRs, keeps the wiki |
 | **Capo** | One headless Claude Code run | Does the coding for one job on its own git worktree, then commits to a job branch |
 | **Lookout** | Separate watchdog, no LLM | Alerts you if the engine itself goes quiet |
@@ -222,6 +222,7 @@ Capo continue its interrupted Claude Code session. Ollama is left alone and unlo
 | `borgata send capo <job-id> --crew local\|claude` | Run one Capo now |
 | `borgata consigliere tick <racket> [--fallback]` | One Consigliere tick by hand |
 | `borgata underboss run [--once]` / `tick` | The engine loop / one Underboss agent tick |
+| `borgata audience run [--once]` | Jimmy's ear: listen, then one spoken answer |
 | `borgata pause\|resume <racket>` | Pause or resume one project |
 | `borgata lay-low [--now\|--off]` | Global pause; `--now` kills running hits |
 | `borgata bank status\|open\|close` | Check or override the Claude budget |

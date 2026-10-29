@@ -287,3 +287,11 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Decision:** the "Wait for me to merge" switch is replaced by an explicit choice, "Merging finished work: Wait for me to review and merge / Merge automatically into the work branch". Automatic merging requires a work branch, which can't be the base branch, `main` or `master` (refused with a message). When Don switches to automatic (or changes the work branch), tasks already waiting in Review that target the base branch are re-targeted to the work branch and merged there by `automerge.try_merge`, with all its refusals; tasks with their own target are left alone. When Borgata leaves a task for Don, it records why, and the review page says so.
 **Why:** Don turned the switch on expecting Borgata to merge, but on meant "wait"; and with no work branch set, everything targeted main, which Borgata never merges by itself.
 **Undo:** the `merging` field in `routes/racket.py`; `actions.apply_auto_merge`.
+
+### D-051 to D-058 · 2026-10-25 · Jimmy (the Audience)
+Moved to [`docs/jimmy/DECISIONS.md`](jimmy/DECISIONS.md), with Jimmy's later decisions (J-001 onward).
+
+### D-059 · 2026-10-28 · Two Ollama slots, sized to memory
+**Decision:** Ollama runs `NUM_PARALLEL 2` with a 64k context and a `q8_0` KV cache (flash attention on), replacing §6.2's `NUM_PARALLEL 4` and `KEEP_ALIVE -1`; keep-alive is `10m` (Don's rule) and `OLLAMA_CONTEXT_LENGTH` is set to match `[crews.local] num_ctx`. The engine's local lanes (`local_capo_lanes + local_agent_lanes`) must not exceed `NUM_PARALLEL`. Claude Code dev sessions on Qwen (`scripts/claude-qwen.sh`) may run two subagents at once.
+**Why:** on 48 GB the GPU gets ~36 GB. Weights are ~17 GB and each 64k slot is ~16 GB at f16, ~8 GB at q8_0, so four slots never fit and two fit only with q8_0. More slots would spill to CPU and slow every hit. Estimate, to confirm with `ollama ps` (§19).
+**Undo:** `launchctl setenv OLLAMA_NUM_PARALLEL 1`, `local_agent_lanes = 0`.

@@ -330,6 +330,7 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
 
 
 # Sub-apps living in their own modules register themselves on import.
+from borgata import cli_audience as _cli_audience  # noqa: E402, F401
 from borgata import cli_bench as _cli_bench  # noqa: E402, F401
 from borgata import cli_consigliere as _cli_consigliere  # noqa: E402, F401
 from borgata import cli_underboss as _cli_underboss  # noqa: E402, F401

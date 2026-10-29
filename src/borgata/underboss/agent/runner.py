@@ -15,7 +15,7 @@ from typing import Any
 import structlog
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from borgata import agent_route, agentcode, keys, log
+from borgata import agent_route, agentcode, keys, log, observe
 from borgata.agentshell import Budget
 from borgata.config import Settings, load_settings
 from borgata.db import hits as hits_repo
@@ -32,7 +32,10 @@ TOKENS = 200_000
 SECONDS = 10 * 60
 
 
-def make_model(ctx: UnderbossContext, route: agent_route.Route | None = None) -> Any:
+def make_model(
+    ctx: UnderbossContext, route: agent_route.Route | None = None, *, think: bool | None = None
+) -> Any:
+    """`think` overrides `underboss_think` for this one model (the Jimmy tab sets it)."""
     route = route or agent_route.for_underboss(ctx.conn, ctx.settings)
     if route.kind == "api" and route.key_account:
         key = keys.get(route.key_account)
@@ -54,7 +57,7 @@ def make_model(ctx: UnderbossContext, route: agent_route.Route | None = None) ->
         base_url=local.ollama_url,
         temperature=0.2,
         num_ctx=local.num_ctx,
-        reasoning=None if local.underboss_think else False,
+        reasoning=bool(local.underboss_think if think is None else think),
         keep_alive="10m",
         client_kwargs={"timeout": 300},
     )
@@ -84,6 +87,15 @@ def run_tick(
 ) -> str:
     ctx = underboss_context(conn, settings, registry, hit_id, fallback=fallback)
     route = agent_route.for_underboss(conn, settings) if model is None else None
+    observe.begin_agent(
+        settings.data_dir,
+        hit_id=hit_id,
+        role="underboss",
+        kind="scripted" if model is not None else (route.kind if route else "local"),
+        local_model=settings.crews.local.model,
+        claude_model=settings.crews.claude.model,
+        api_model=settings.crews.claude.api_model,
+    )
     if route is not None and route.kind == "claude_code" and not fallback:
         return _run_on_claude_code(ctx)
     if model is None and not fallback:

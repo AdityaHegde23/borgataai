@@ -283,7 +283,30 @@
     if (e.key === "Escape") document.querySelectorAll("details.pop[open]").forEach((d) => { d.open = false; });
   });
 
-  function home() { greet(); countUp(); typewrite(); wireComposer(); scrollThreads(); }
+  // The ear's phase changes without a ledger row, so the orb is polled. Swap only when
+  // the phase or the line changed, or the gold ring restarts every tick.
+  function watchAudience() {
+    if (watchAudience.started || !document.getElementById("audience")) return;
+    watchAudience.started = true;
+    const tick = async () => {
+      const current = document.getElementById("audience");
+      if (!current) return;
+      try {
+        const res = await fetch("/fragments/audience");
+        if (!res.ok) return;
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const next = doc.getElementById("audience");
+        if (!next) return;
+        if (current.dataset.phase === next.dataset.phase && current.dataset.line === next.dataset.line && current.dataset.brain === next.dataset.brain) return;
+        const phase = next.dataset.phase || "";
+        document.querySelectorAll(".ask, .ear-live").forEach((el) => { el.dataset.ear = phase; });
+        current.replaceWith(next);
+      } catch (_) {}
+    };
+    setInterval(() => { if (document.visibilityState === "visible") tick(); }, 350);
+  }
+
+  function home() { greet(); countUp(); typewrite(); wireComposer(); scrollThreads(); watchAudience(); }
 
   document.addEventListener("DOMContentLoaded", () => { boot(); home(); });
   document.addEventListener("htmx:afterSwap", (e) => {

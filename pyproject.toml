@@ -22,6 +22,29 @@ dependencies = [
   "jinja2>=3.1.6",
   "python-multipart>=0.0.32",
   "markdown-it-py>=4.2.0",
+  "ddgs>=9",
+]
+
+[project.optional-dependencies]
+audience = [
+  "silicon-asr>=0.1.0",
+  "kokoro-mlx>=0.1.0",
+  "sounddevice>=0.5",
+  "numpy>=1.26",
+  "parakeet-mlx>=0.5.3",
+]
+memory = [
+  "cognee>=1.6,<1.7",
+]
+lfm = [
+  "transformers>=5.20.2",
+  "torch>=2.6",
+  "torchvision>=0.21",
+  "accelerate>=1.0",
+  "soundfile>=0.12",
+  "sounddevice>=0.5",
+  "numpy>=1.26",
+  "truststore>=0.10",
 ]
 
 [project.scripts]

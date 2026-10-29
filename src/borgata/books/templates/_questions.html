@@ -2,14 +2,15 @@
      data-sig="{% for q in questions %}{{ q.id }}{{ '+' if q.answer else '-' }}{% endfor %}">
   {% for q in questions | reverse %}
   <div class="qa">
-    <div class="msg you"><div class="bubble">{{ q.question }}</div><div class="when">{{ q.created_at | ts }}</div></div>
+    <div class="msg you"><div class="bubble">{{ q.question }}</div><div class="when">{{ q.created_at | ts }}{% if q.channel == 'audience' %} · spoken{% endif %}</div></div>
     {% if q.answer %}
       <div class="msg them"><div class="orb sm" aria-hidden="true"></div>
         <div><div class="bubble prose" data-typewriter="q-{{ q.id }}">{{ q.answer | md }}</div>
+        {% if q.spoken %}<div class="when">Said: {{ q.spoken }}</div>{% endif %}
         {% if q.answered_by == "template" %}<div class="when">model unavailable — status from templates</div>{% endif %}</div></div>
     {% else %}
       <div class="msg them"><div class="orb sm thinking" aria-hidden="true"></div>
-        <div class="bubble typing" aria-label="Waiting for the Underboss…"><i></i><i></i><i></i><span class="sr">Waiting for the Underboss…</span></div></div>
+        <div class="bubble typing" aria-label="Waiting for Jimmy…"><i></i><i></i><i></i><span class="sr">Waiting for Jimmy…</span></div></div>
     {% endif %}
   </div>
   {% else %}

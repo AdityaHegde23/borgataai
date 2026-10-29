@@ -88,7 +88,8 @@ def brief(ctx: UnderbossContext) -> str:
             lines.append(f"- {row['key'].removeprefix('p1_pending:')}: {alert.get('text')}")
         lines.append("")
     questions = ctx.conn.execute(
-        "SELECT id, question FROM questions WHERE status = 'open' ORDER BY created_at"
+        "SELECT id, question FROM questions WHERE status = 'open' AND channel = 'books' "
+        "ORDER BY created_at"
     ).fetchall()
     if questions:
         lines.append(
@@ -160,7 +161,9 @@ def fallback(ctx: UnderbossContext) -> str:
 
 
 def _answer_questions_from_template(ctx: UnderbossContext, now: datetime) -> int:
-    rows = ctx.conn.execute("SELECT id FROM questions WHERE status = 'open'").fetchall()
+    rows = ctx.conn.execute(
+        "SELECT id FROM questions WHERE status = 'open' AND channel = 'books'"
+    ).fetchall()
     if not rows:
         return 0
     status = template(ctx.conn, now)

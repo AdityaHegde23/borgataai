@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# overnight.sh — run the 2026-10-28 Jimmy night on the local crew only (qwen via Ollama).
+#
+# Usage: scripts/overnight.sh [--until HH:MM] [--no-push]
+#
+# 1. J0 (the eval harness) alone, on agent/night-eval.
+# 2. Two lanes in parallel, one per Ollama slot (D-059), each on its own branch built
+#    from night-eval: Lane A (agent/night-a) speed and voice, Lane B (agent/night-b)
+#    tasks, Mac apps and the day. Each lane runs its task list in order, then loops
+#    LOOP.md until the deadline, a SATISFIED file, or three runs in a row with no commit.
+# 3. A morning summary, an Omertà check (gitleaks) on each branch, then a push of the
+#    lane branches to origin (never main, never a merge).
+#
+# Every hit goes through scripts/qwen-capo.sh: allowlisted env, ANTHROPIC_BASE_URL at
+# Ollama, every model alias mapped to qwen, no --dangerously-skip-permissions.
+set -uo pipefail
+
+night=2026-10-28
+until_hm=07:30
+push=1
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --until) until_hm=$2; shift 2 ;;
+    --no-push) push=0; shift ;;
+    *) echo "usage: $0 [--until HH:MM] [--no-push]" >&2; exit 2 ;;
+  esac
+done
+
+repo=$(git rev-parse --show-toplevel) || exit 1
+cd "$repo"
+base="overnight/$night"
+dir="overnight/$night"
+turf_root="$(dirname "$repo")/$(basename "$repo")-turf"
+logs="$turf_root/logs/overnight-$night"
+shared="$turf_root/night"   # research clones and eval reports; ../night from a lane's worktree
+mkdir -p "$logs" "$shared/research" "$shared/evals"
+runner_log="$logs/runner.log"
+
+log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$runner_log" >&2; }
+
+deadline=$(date -j -f '%Y-%m-%d %H:%M' "$(date +%Y-%m-%d) $until_hm" +%s)
+(( deadline <= $(date +%s) )) && deadline=$(( deadline + 86400 ))
+
+TASK_MIN=60     # wall clock per task hit
+LOOP_MIN=75     # wall clock per loop iteration
+MIN_LEFT=20     # don't start a hit with less than this left
+
+export QWEN_CAPO_ADD_DIR="$shared"
+export QWEN_CAPO_ALLOW="WebFetch
+Bash(uv add*)
+Bash(uv remove*)
+Bash(uv lock*)
+Bash(uv run python*)
+Bash(uv run borgata jimmy*)
+Bash(uv run borgata db migrate*)
+Bash(git log*)
+Bash(git show*)
+Bash(git checkout -- *)
+Bash(git revert*)
+Bash(git clone --depth 1 *)
+Bash(ls*)
+Bash(mkdir*)
+Bash(swift *)
+Bash(swiftc *)
+Bash(xcrun *)
+Bash(ollama list*)
+Bash(ollama show*)
+Bash(ollama ps*)"
+
+preflight() {
+  git rev-parse --verify -q "$base" >/dev/null || { log "no branch $base"; exit 1; }
+  curl -fsS http://localhost:11434/api/tags >/dev/null || { log "Ollama is not running"; exit 1; }
+  local slots; slots=$(launchctl getenv OLLAMA_NUM_PARALLEL)
+  [[ $slots == 2 ]] || log "warning: OLLAMA_NUM_PARALLEL is '${slots:-unset}', expected 2 (D-059)"
+  log "stopping the family so the Capos get both Ollama slots"
+  UV_SYSTEM_CERTS=1 uv run borgata stop >>"$runner_log" 2>&1 || log "borgata stop failed; continuing"
+}
+
+kill_tree() {
+  local pid=$1 child
+  for child in $(pgrep -P "$pid"); do kill_tree "$child"; done
+  kill -TERM "$pid" 2>/dev/null
+}
+
+# run_hit <slug> <base> <minutes> <label> <prompt-file>
+run_hit() {
+  local slug=$1 from=$2 minutes=$3 label=$4 prompt=$5
+  local before after start pid elapsed status
+  before=$(git rev-parse -q --verify "agent/$slug" || echo none)
+  start=$(date +%s)
+  log "[$slug] start $label (limit ${minutes}m)"
+  QWEN_CAPO_BASE=$from UV_SYSTEM_CERTS=1 scripts/qwen-capo.sh "$slug" "@$prompt" \
+    >"$logs/$slug-$label.json" 2>>"$logs/$slug.stderr" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 20
+    elapsed=$(( $(date +%s) - start ))
+    if (( elapsed > minutes * 60 )); then
+      log "[$slug] $label hit the ${minutes}m wall clock; killing it"
+      kill_tree "$pid"
+    fi
+  done
+  wait "$pid"; status=$?
+  after=$(git rev-parse -q --verify "agent/$slug" || echo none)
+  local commits=0
+  [[ $after != none && $before != "$after" ]] && commits=$(git rev-list --count "${before/none/$from}..$after")
+  local err; err=$(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("is_error"))
+except Exception: print("no-json")' "$logs/$slug-$label.json")
+  log "[$slug] end $label: exit=$status is_error=$err commits=+$commits time=$(( ($(date +%s) - start) / 60 ))m"
+  LAST_COMMITS=$commits
+}
+
+time_left() { (( deadline - $(date +%s) > MIN_LEFT * 60 )); }
+
+render_loop() {
+  local lane=$1 iter=$2 focus=$3 out="$logs/LOOP-$1-$2.md"
+  python3 - "$repo/$dir/prompts/LOOP.md" "$out" "$lane" "$iter" "$focus" <<'EOF'
+import sys
+src, out, lane, it, focus = sys.argv[1:]
+text = open(src).read().replace("{{LANE}}", lane).replace("{{ITER}}", it).replace("{{FOCUS}}", focus)
+open(out, "w").write(text)
+EOF
+  echo "$out"
+}
+
+# lane <A|B> <slug> <from> <focus> <task ids...>
+lane() {
+  local name=$1 slug=$2 from=$3 focus=$4; shift 4
+  local id iter=1 dry=0
+  for id in "$@"; do
+    time_left || { log "[$slug] out of time before $id"; return; }
+    run_hit "$slug" "$from" "$TASK_MIN" "$id" "$repo/$dir/prompts/$id.md"
+  done
+  while time_left; do
+    if git show "agent/$slug:$dir/SATISFIED-$name" >/dev/null 2>&1; then
+      log "[$slug] lane $name says it is satisfied; stopping"; return
+    fi
+    run_hit "$slug" "$from" "$LOOP_MIN" "loop$iter" "$(render_loop "$name" "$iter" "$focus")"
+    if (( LAST_COMMITS == 0 )); then dry=$(( dry + 1 )); else dry=0; fi
+    (( dry >= 3 )) && { log "[$slug] three runs without a commit; stopping lane $name"; return; }
+    iter=$(( iter + 1 ))
+  done
+  log "[$slug] deadline reached"
+}
+
+morning() {
+  local out="$logs/MORNING.md" b
+  {
+    echo "# Morning — $night"
+    echo
+    echo "Runner log: \`$runner_log\`. Night log: \`$dir/NIGHTLOG.md\` on each branch."
+    for b in night-eval night-a night-b; do
+      git rev-parse -q --verify "agent/$b" >/dev/null || continue
+      echo; echo "## agent/$b"; echo
+      echo '```'
+      git log --oneline "$base..agent/$b"
+      echo; git diff --stat "$base..agent/$b" | tail -1
+      echo '```'
+      echo; echo "Last eval:"
+      git show "agent/$b:$dir/NIGHTLOG.md" 2>/dev/null | grep -E '^\*\*Eval|EVAL ' | tail -2
+    done
+    echo; echo "## Hits"; echo; echo '```'; grep -E 'end |killing|stopping|deadline' "$runner_log"; echo '```'
+  } >"$out"
+  log "morning summary: $out"
+}
+
+push_branches() {
+  (( push )) || return
+  local b
+  for b in night-eval night-a night-b; do
+    git rev-parse -q --verify "agent/$b" >/dev/null || continue
+    if ! gitleaks git --redact --no-banner --log-opts="$base..agent/$b" "$repo" >>"$runner_log" 2>&1; then
+      log "gitleaks flagged agent/$b; not pushing it"; continue
+    fi
+    ( set +u; source "$repo/.envrc"; export GH_HOST=github.com
+      git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+        push -u origin "agent/$b" ) >>"$runner_log" 2>&1 \
+      && log "pushed agent/$b" || log "push of agent/$b failed"
+  done
+}
+
+main() {
+  log "night $night starts; deadline $(date -r "$deadline" '+%a %H:%M')"
+  caffeinate -i -m -w $$ &
+  preflight
+  run_hit night-eval "$base" 90 J0 "$repo/$dir/prompts/J0.md"
+  local from=$base
+  git rev-parse -q --verify agent/night-eval >/dev/null && from=agent/night-eval
+  lane A night-a "$from" \
+    "Speed and voice: time to first sound, brain latency, turn-taking, how natural he sounds, conversation quality." \
+    J1 J2 J3 J4 J5 J6 J7 J8 J15 &
+  local a=$!
+  sleep 45   # let lane A's worktree settle before lane B adds its own
+  lane B night-b "$from" \
+    "Usefulness through the day: tasks, reminders, the Mac's own apps and data, proactive help, new capabilities." \
+    J9 J10 J11 J12 J13 J14 &
+  local b=$!
+  wait "$a" "$b"
+  morning
+  push_branches
+  log "night $night done"
+}
+
+main

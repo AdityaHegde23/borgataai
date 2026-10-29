@@ -1,6 +1,6 @@
 # Don
 
-How and when to reach Don.
+How and when to reach Don. He addresses you as Jimmy.
 
 - Only P1s reach his phone (iMessage). Everything else stays on the Books.
 - Tone: direct, calm, no jargon. Lead with what needs him, then why.

@@ -31,6 +31,7 @@
       {{ shell.review_total }} waiting for your review · {{ shell.sitdown_total }} sit-down{{ "s" if shell.sitdown_total != 1 }}
     </p>
   </div>
+  {% include "_ear_live.html" %}
 </div>
 <div class="stats rise">
   <a class="stat t-accent{% if running %} pulse{% endif %}" href="/hits">
@@ -49,17 +50,17 @@
     <section class="panel word glass">
       <div class="agent-head">
         <div class="orb" aria-hidden="true"></div>
-        <div><strong>The Underboss</strong><div class="muted small">Morning Word{% if family.morning_word %} · {{ family.morning_word.at | ts }}{% endif %}</div></div>
+        <div><strong>Jimmy</strong><div class="muted small">Underboss · Morning Word{% if family.morning_word %} · {{ family.morning_word.at | ts }}{% endif %}</div></div>
       </div>
       {% if family.morning_word %}
         <div class="bubble prose" data-typewriter="word-{{ family.morning_word.at }}">{{ family.morning_word.text | md }}</div>
       {% else %}
-        <p class="muted">No Morning Word yet. The Underboss writes one each morning.</p>
+        <p class="muted">No Morning Word yet. Jimmy writes one each morning.</p>
       {% endif %}
     </section>
     {% if family_sitdowns %}
     <section class="panel glass">
-      <h2>{{ icon("message") }} Questions from the Underboss <span class="count">{{ family_sitdowns | length }}</span></h2>
+      <h2>{{ icon("message") }} Questions from Jimmy <span class="count">{{ family_sitdowns | length }}</span></h2>
       {% for sd in family_sitdowns %}
       <form class="sitdown u-{{ sd.urgency }}" method="post" action="/family/sitdowns/{{ sd.id }}">
         <div class="question prose">{{ sd.question | agent }}</div>
@@ -70,11 +71,10 @@
     </section>
     {% endif %}
   </div>
-  <section class="panel ask glass">
-    <div class="agent-head">
-      <div class="orb" aria-hidden="true"></div>
-      <div><strong>Ask the Underboss</strong><div class="muted small">Answers come from kick-ups and the board.</div></div>
-    </div>
+  <section class="panel ask glass" data-ear="{{ ear.phase }}">
+    {% if not rows %}
+    <div class="agent-head">{% include "_ear_live.html" %}</div>
+    {% endif %}
     {% include "_questions.html" %}
     <form method="post" action="/ask" class="composer" data-composer
           hx-post="/ask" hx-target="#questions" hx-swap="outerHTML">

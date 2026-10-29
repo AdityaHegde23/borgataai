@@ -4,6 +4,8 @@ Borgata is a local multi-agent orchestration system run like a crime family: an 
 
 Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. an ADF + dacpac repo) appear only as labelled examples in docs and as plugins in code, never as assumptions in the core.
 
+**Jimmy** (the Underboss's voice and Don's personal assistant, `src/borgata/audience/`) has his own spec, decisions and roadmap in `docs/jimmy/` and prompts in `config/jimmy/prompts/`. Keep his docs there, not in `PROJECT.md` / `DECISIONS.md`. Only `cli_audience`, `agent_mcp` and `books/routes/jimmy` may import him.
+
 ## Current phase
 
 All phases (0–8, `docs/PROJECT.md` §17) are built and in review as stacked PRs. New work: file an issue first, keep to the spec, record decisions in `docs/DECISIONS.md`.
@@ -91,6 +93,7 @@ Hybrid, and a small version of Borgata's own model:
   ```
 
   It runs `qwen3.8:27b` through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
+- **Interactive Qwen session:** `scripts/claude-qwen.sh` runs Claude Code itself on Qwen, with every model alias and subagent mapped to it. At most two subagents at once (Ollama's two slots, D-059).
 - **Nothing from Qwen merges without review.** Claude reviews the job branch (`git log -p main..agent/<slug>`), runs tests, ruff and pyright, and fixes or re-delegates. Merging is Don's call.
 - Qwen prompts must be self-contained: name the files, the spec section, the acceptance check, and what not to touch.
 

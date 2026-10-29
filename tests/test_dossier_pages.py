@@ -104,6 +104,8 @@ def test_namespaces_and_family_keys() -> None:
     assert racket_id_of(UNDERBOSS) is None
     assert lint_family_key("racket:demo") == "dossier_lint:demo"
     assert lint_family_key(UNDERBOSS) == "dossier_lint:underboss"
+    assert racket_id_of("notebook") is None
+    assert lint_family_key("notebook") == "dossier_lint:notebook"
     for bad in ("racket:", "racket:../x", "demo", "racket:A"):
         with pytest.raises(DossierError):
             check_namespace(bad)

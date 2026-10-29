@@ -14,6 +14,7 @@ page writes), `facts` (structured facts),
 from __future__ import annotations
 
 from borgata.dossier.namespace import (
+    NOTEBOOK,
     UNDERBOSS,
     DossierError,
     lint_family_key,
@@ -23,6 +24,7 @@ from borgata.dossier.namespace import (
 from borgata.dossier.skeleton import create_skeleton, dossier_dir
 
 __all__ = [
+    "NOTEBOOK",
     "UNDERBOSS",
     "DossierError",
     "create_skeleton",

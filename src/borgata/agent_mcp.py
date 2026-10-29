@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from typing import Any
 import structlog
 from pydantic import ValidationError
 
-from borgata import log
+from borgata import log, observe
 from borgata.agentshell import ShellSpec, redact
 from borgata.config import Settings, load_settings
 from borgata.db.connection import connect
@@ -48,6 +49,11 @@ def build_spec(role: str, hit_id: str, settings: Settings) -> ShellSpec:
         from borgata.underboss.agent.shell import make_spec as underboss_spec
 
         return underboss_spec(underboss_context(conn, settings, get_registry(), hit_id))
+    if role == "audience":
+        from borgata.audience.turn.runner import audience_context
+        from borgata.audience.turn.shell import make_spec as audience_spec
+
+        return audience_spec(audience_context(conn, settings, get_registry(), hit_id))
     raise SystemExit(f"unknown role {role!r}")
 
 
@@ -88,6 +94,7 @@ class Server:
         call_id = str(uuid.uuid4())
         spec.set_call_id(call_id)
         status, error = "ok", False
+        started = time.perf_counter()
         try:
             text = tool.fn(spec.ctx, tool.args.model_validate(args))
         except ValidationError as exc:
@@ -97,6 +104,15 @@ class Server:
         except Exception as exc:  # a tool bug must not kill the session
             logger.exception("tool_failed", tool=name)
             status, error, text = "error", True, f"error: {exc}"
+        observe.record(
+            "execute_tool",
+            (time.perf_counter() - started) * 1000,
+            **{
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": name,
+                "borgata.tool.status": status,
+            },
+        )
         spec.budget.used_steps += 1
         spec.ledger(f"tool:{name}", {"args": redact(args), "status": status})
         if name == "end_tick":
@@ -136,13 +152,22 @@ def serve(server: Server) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="borgata-agent-mcp")
-    parser.add_argument("role", choices=["consigliere", "underboss"])
+    parser.add_argument("role", choices=["consigliere", "underboss", "audience"])
     parser.add_argument("hit_id")
     parser.add_argument("--settings-json", default=None)
     args = parser.parse_args(argv)
     log.configure()  # logs go to stderr; stdout carries the protocol
     settings = (
         Settings.model_validate_json(args.settings_json) if args.settings_json else load_settings()
+    )
+    observe.begin_agent(
+        settings.data_dir,
+        hit_id=args.hit_id,
+        role=args.role,
+        kind="claude_code",
+        local_model=settings.crews.local.model,
+        claude_model=settings.crews.claude.model,
+        api_model=settings.crews.claude.api_model,
     )
     spec = build_spec(args.role, args.hit_id, settings)
     serve(Server(spec, settings.hits_dir / args.hit_id / END_FILE))

@@ -26,7 +26,7 @@ import structlog
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from borgata import agent_route, agentcode, log
+from borgata import agent_route, agentcode, log, observe
 from borgata.config import Settings, load_settings
 from borgata.consigliere.agent import bind, label_hit, make_model
 from borgata.consigliere.context import Budget, TickContext
@@ -153,6 +153,15 @@ def _run_locked(
     )
     ctx = tick_context(conn, settings, registry, hit_id, fallback=fallback)
     route = agent_route.for_consigliere(conn, settings, racket) if model is None else None
+    observe.begin_agent(
+        settings.data_dir,
+        hit_id=hit_id,
+        role="consigliere",
+        kind="scripted" if model is not None else (route.kind if route else "local"),
+        local_model=settings.crews.local.model,
+        claude_model=settings.crews.claude.model,
+        api_model=settings.crews.claude.api_model,
+    )
     if route is not None and route.kind == "claude_code" and not fallback:
         try:
             outcome = _run_on_claude_code(ctx)

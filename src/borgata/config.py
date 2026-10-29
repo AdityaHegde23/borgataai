@@ -42,7 +42,7 @@ class LocalCrewSettings(BaseModel):
     # with a different num_ctx makes Ollama reload the model (D-047).
     num_ctx: int = 65536
     consigliere_think: bool = True  # planning and contracts benefit from thinking
-    underboss_think: bool = False  # summaries don't; it roughly halves each step
+    underboss_think: bool = False  # on: Jimmy thinks before a tool call; off: the call only
 
 
 class ClaudeCrewSettings(BaseModel):
@@ -135,6 +135,40 @@ class LookoutConfig(BaseModel):
     busy_timeout_s: float = 10.0
 
 
+class AudienceSettings(BaseModel):
+    """Jimmy's ear (§8.10). Speech libraries stay out of the engine."""
+
+    name: str = "Jimmy"
+    followup_s: float = 15.0
+    conversation_s: float = 45.0
+    moment_line: str = "One moment."
+    # Said the moment a question goes to Qwen, while it works. Empty: say nothing.
+    ack_lines: list[str] = ["On it.", "Let me check.", "One second.", "Give me a moment."]
+    refuse_line: str = "I won't repeat that."
+    sample_rate: int = 16000
+    block_ms: int = 30
+    # Quiet before the question is over; a mid-sentence pause is shorter than this.
+    silence_ms: int = 3200
+    # A short burst then this much quiet: transcribe early, and a bare "Jimmy" beeps at once.
+    wake_quiet_ms: int = 450
+    wake_max_ms: int = 1500
+    min_speech_ms: int = 180
+    idle_ms: int = 1000
+    max_utterance_s: float = 20.0
+    rms_threshold: float = 500.0
+    voice: str = "am_michael"
+    # Defaults for the Jimmy tab's Setup. The tab's choice wins (family keys jimmy_*).
+    ear: Literal["parakeet", "lfm"] = "parakeet"
+    mouth: Literal["kokoro", "lfm"] = "kokoro"
+    # lfm: LFM answers small talk, Qwen the rest. lfm_only: LFM answers, hands off when it chooses.
+    brain: Literal["qwen", "lfm", "lfm_only"] = "qwen"
+    # repo@revision: the checkpoint runs its own code (trust_remote_code), so pin it
+    lfm_model: str = "LiquidAI/LFM3-Omni-2B@ce2458cbce4ad970f92032ed94e3d18d30b04f9c"
+    lfm_voice: str = "American English using a male voice"
+    digest_hour: int = 3  # local time; the nightly memory digest (launchd)
+    digest_wait_min: float = 30.0  # how long the digest waits for the agent lane
+
+
 class AssociatesSettings(BaseModel):
     """Associates (§3.6): the registry file and the family-wide egress switch (§14)."""
 
@@ -160,7 +194,7 @@ class Settings(BaseSettings):
 
     home: Path = _REPO_ROOT
     data_dir: Path = Path("data")
-    dossiers_root: Path = Path("data/dossiers")  # one folder per racket, plus underboss/
+    dossiers_root: Path = Path("data/dossiers")  # underboss/ and notebook/
     migrations_dir: Path = Path("migrations")
     # Capo worktrees. Must sit outside every git repo (including this one), or Claude Code
     # would pick up a parent CLAUDE.md.
@@ -175,6 +209,7 @@ class Settings(BaseSettings):
     wire: WireConfig = WireConfig()
     p1: P1Config = P1Config()
     lookout: LookoutConfig = LookoutConfig()
+    audience: AudienceSettings = AudienceSettings()
     associates: AssociatesSettings = AssociatesSettings()
     old_jobs: OldJobsSettings = OldJobsSettings()
 

@@ -161,6 +161,23 @@ def test_direction_checker_sees_absolute_and_relative_plugin_imports(tmp_path: P
     assert any(_in_plugin_package(n) and n.startswith("borgata.fronts") for n in names)
 
 
+# Jimmy (docs/jimmy/README.md) sits beside the family. Only these doors lead into him.
+JIMMY = "borgata.audience"
+JIMMY_DOORS = ("borgata.cli_audience", "borgata.agent_mcp", "borgata.books.routes.jimmy")
+
+
+def test_only_jimmys_doors_import_jimmy() -> None:
+    violations: list[str] = []
+    for file in _py_files(PKG):
+        name = _module_name(file)
+        if name == JIMMY or name.startswith(JIMMY + ".") or name in JIMMY_DOORS:
+            continue
+        for imported in imports_of(file):
+            if imported == JIMMY or imported.startswith(JIMMY + "."):
+                violations.append(f"{file.relative_to(SRC)} imports {imported}")
+    assert violations == []
+
+
 def test_cli_startup_does_not_load_llm_libraries() -> None:
     """`borgata underboss run` goes through the CLI; importing it must not pull LangChain."""
     import subprocess

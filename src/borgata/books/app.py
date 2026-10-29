@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from borgata.books import guard
 from borgata.books.actions import BooksError, NotFoundError
 from borgata.books.raw import UploadError
-from borgata.books.routes import dossier, events, hits, home, racket
+from borgata.books.routes import dossier, events, hits, home, jimmy, racket
 from borgata.books.routes import settings as settings_routes
 from borgata.books.web import HERE, render
 from borgata.books.wiki import WikiError
@@ -30,7 +30,7 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="The Books", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
-    for module in (home, racket, dossier, hits, events, settings_routes):
+    for module in (home, racket, dossier, hits, jimmy, events, settings_routes):
         app.include_router(module.router)
     app.middleware("http")(_guard)
     for exc_type in (BooksError, UploadError, WikiError):

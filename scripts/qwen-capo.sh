@@ -13,7 +13,10 @@
 # - Writes the JSON result to ../<repo>-turf/logs/<job-slug>.json. Review the
 #   diff on the job branch before merging anything.
 #
-# Env overrides: QWEN_CAPO_MODEL (default qwen3.8:27b), OLLAMA_URL (default http://localhost:11434)
+# Env overrides: QWEN_CAPO_MODEL (default qwen3.8:27b), OLLAMA_URL (default http://localhost:11434),
+#   QWEN_CAPO_BASE (branch a new turf starts from; default HEAD),
+#   QWEN_CAPO_ALLOW (extra --allowedTools entries, one per line),
+#   QWEN_CAPO_ADD_DIR (one extra directory the hit may read and write).
 set -euo pipefail
 
 die() { echo "qwen-capo: $*" >&2; exit 1; }
@@ -30,6 +33,7 @@ fi
 
 model=${QWEN_CAPO_MODEL:-qwen3.8:27b}
 ollama_url=${OLLAMA_URL:-http://localhost:11434}
+base=${QWEN_CAPO_BASE:-HEAD}
 
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repo"
 git -C "$repo" rev-parse --verify -q HEAD >/dev/null || die "repo has no commits yet; commit first"
@@ -45,7 +49,7 @@ mkdir -p "$log_dir"
 if [[ -d $turf ]]; then
   echo "qwen-capo: reusing turf $turf" >&2
 else
-  git -C "$repo" worktree add -b "$branch" "$turf" HEAD >&2
+  git -C "$repo" worktree add -b "$branch" "$turf" "$base" >&2
 fi
 
 ALLOWED_TOOLS=(
@@ -59,6 +63,13 @@ ALLOWED_TOOLS=(
   "Bash(git add*)"
   "Bash(git commit*)"
 )
+if [[ -n ${QWEN_CAPO_ALLOW:-} ]]; then
+  while IFS= read -r tool; do
+    [[ -n $tool ]] && ALLOWED_TOOLS+=("$tool")
+  done <<<"$QWEN_CAPO_ALLOW"
+fi
+extra_args=()
+[[ -n ${QWEN_CAPO_ADD_DIR:-} ]] && extra_args+=(--add-dir "$QWEN_CAPO_ADD_DIR")
 
 contract="You are a Capo working on turf $turf, branch $branch.
 Stay inside this worktree. Follow CLAUDE.md. Commit your work to $branch only; never push, merge or touch other branches.
@@ -81,11 +92,16 @@ env -i \
   ANTHROPIC_BASE_URL="$ollama_url" \
   ANTHROPIC_AUTH_TOKEN=ollama \
   ANTHROPIC_API_KEY="" \
+  ANTHROPIC_DEFAULT_OPUS_MODEL="$model" \
+  ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" \
+  CLAUDE_CODE_SUBAGENT_MODEL="$model" \
   claude -p "$contract" \
     --model "$model" \
     --output-format json \
     --permission-mode acceptEdits \
     --allowedTools "${ALLOWED_TOOLS[@]}" \
+    ${extra_args[@]+"${extra_args[@]}"} \
   | tee "$log_dir/$slug.json"
 
 echo >&2

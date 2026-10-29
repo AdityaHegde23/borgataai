@@ -22,6 +22,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -63,6 +64,7 @@ log = structlog.get_logger(__name__)
 ACTOR = "underboss"
 HEARTBEAT = "underboss_heartbeat"
 RUNNER_GRACE_S = 120  # a claimed hit may take this long to write its runner pid
+AUDIENCE_POLL_S = 0.5  # between ticks, how often to look for a spoken question
 # Events that wake the racket's Consigliere. (`kickup` is for the Underboss agent: waking
 # the Consigliere that sent it would loop.)
 WAKE_TYPES = frozenset(
@@ -88,6 +90,7 @@ Spawner = Callable[[Settings, str], int]
 # never imports LLM libraries.
 CONSIGLIERE_RUNNER = "borgata.consigliere.runner"
 UNDERBOSS_RUNNER = "borgata.underboss.agent.runner"
+AUDIENCE_RUNNER = "borgata.audience.turn"
 CAPO_RUNNER = "borgata.capo.runner"
 AGENT_ROLES = ("consigliere", "underboss")
 
@@ -112,6 +115,11 @@ def spawn_consigliere(settings: Settings, hit_id: str) -> int:
 def spawn_underboss(settings: Settings, hit_id: str) -> int:
     """Start one Underboss agent tick in its own session; returns its pid."""
     return _spawn_module(settings, hit_id, UNDERBOSS_RUNNER)
+
+
+def spawn_audience_runner(settings: Settings, hit_id: str) -> int:
+    """Start one Audience turn. The engine does not import that module."""
+    return _spawn_module(settings, hit_id, AUDIENCE_RUNNER)
 
 
 def _spawn_module(settings: Settings, hit_id: str, module: str) -> int:
@@ -142,6 +150,7 @@ class TickReport:
     p1: list[str] = field(default_factory=list)
     imported: list[str] = field(default_factory=list)
     boss: list[str] = field(default_factory=list)
+    audience: list[str] = field(default_factory=list)
     prs: list[str] = field(default_factory=list)
     enqueued: list[str] = field(default_factory=list)
     rerouted: list[str] = field(default_factory=list)
@@ -160,6 +169,7 @@ class Engine:
         spawn: Spawner | None = None,
         spawn_tick: Spawner | None = None,
         spawn_boss: Spawner | None = None,
+        spawn_audience: Spawner | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.settings = settings
@@ -169,6 +179,7 @@ class Engine:
         self.spawn = spawn or (lambda st, h: spawn_runner(st, h))
         self.spawn_tick = spawn_tick or (lambda st, h: spawn_consigliere(st, h))
         self.spawn_boss = spawn_boss or (lambda st, h: spawn_underboss(st, h))
+        self.spawn_audience = spawn_audience or (lambda st, h: spawn_audience_runner(st, h))
         self.clock = clock
 
     # ------------------------------------------------------------------ public
@@ -210,9 +221,21 @@ class Engine:
                         log.info("tick", **{k: v for k, v in vars(report).items() if v})
                 except Exception:
                     log.exception("tick_failed")
-                stop.wait(self.cfg.tick_s)
+                self._rest(stop, conn)
         finally:
             conn.close()
+
+    def _rest(self, stop: threading.Event, conn: sqlite3.Connection) -> None:
+        """Wait out the tick, but wake early when Don has asked and nobody is answering yet."""
+        deadline = time.monotonic() + self.cfg.tick_s
+        while not stop.wait(min(AUDIENCE_POLL_S, max(0.0, deadline - time.monotonic()))):
+            if time.monotonic() >= deadline:
+                return
+            try:
+                if _audience_unanswered(conn):
+                    return
+            except sqlite3.Error:
+                log.exception("audience_poll_failed")
 
     # ------------------------------------------------------------------ steps
 
@@ -250,12 +273,13 @@ class Engine:
         # Each role runs its own module; matching the right one guards against pid reuse.
         # (Matching the Capo module for every role made every agent tick look lost after
         # one engine tick, so a second tick of the same racket started beside it.)
-        return _alive(pid, expect=RUNNER_MODULES.get(hit.role, "borgata.capo.runner"))
+        return _alive(pid, expect=_runner_expect(hit))
 
     def _whispers(self, conn: sqlite3.Connection, report: TickReport) -> None:
         rows = conn.execute(
             "SELECT * FROM whispers WHERE consumed_at IS NULL ORDER BY id LIMIT 500"
         ).fetchall()
+        heard: list[str] = []
         for w in rows:
             payload = _json(w["payload"])
             hit_id = str(payload.get("hit") or "")
@@ -266,6 +290,8 @@ class Engine:
                 report.killed += control.lay_low(
                     conn, self.settings, on=True, now=True, actor="don"
                 )
+            elif w["type"] == "audience":
+                heard.append(str(payload.get("id") or ""))
             elif w["type"] in WAKE_TYPES and w["racket_id"]:
                 report.wakes.add(w["racket_id"])
         if rows:
@@ -277,6 +303,8 @@ class Engine:
                 )
                 for racket_id in report.wakes:
                     family.put(conn, f"consigliere_wake:{racket_id}", _iso(self.clock()))
+                for qid in heard:
+                    ledger.write(conn, ACTOR, "audience_heard", detail={"id": qid})
         report.whispers = len(rows)
 
     def _stalls(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
@@ -400,15 +428,19 @@ class Engine:
 
     def _wake_underboss(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
         """The Underboss agent ticks for P1 wording, the Morning Word, alarming kick-ups,
-        Don's family answers, and every `underboss_tick_h` (§8.9)."""
-        if not self.cfg.underboss_agent:
-            return
+        Don's family answers, and every `underboss_tick_h` (§8.9). An open Audience
+        question takes the same lane first (§8.10)."""
         running = [h for h in hits_repo.with_status(conn, "running") if h.role in AGENT_ROLES]
         if any(h.role == "underboss" for h in running):
             return
         crew = self.cfg.underboss_crew
         lanes = self.cfg.local_agent_lanes if crew == "local" else self.cfg.claude_agent_lanes
         if sum(h.crew == crew for h in running) >= lanes:
+            return
+        if _open_audience(conn):
+            self._start_audience(conn, report)
+            return
+        if not self.cfg.underboss_agent:
             return
         last = _parse(family.get(conn, "underboss_last_tick"))
         reasons = []
@@ -447,6 +479,23 @@ class Engine:
             ledger.write(conn, ACTOR, "underboss_woken", detail={"hit": hit_id, "reasons": reasons})
         self.spawn_boss(self.settings, hit_id)
         report.boss.append(hit_id)
+
+    def _start_audience(self, conn: sqlite3.Connection, report: TickReport) -> None:
+        """One spoken question uses the agent lane, and does not reset the family schedule."""
+        crew = self.cfg.underboss_crew
+        model = (
+            self.settings.crews.claude.api_model
+            if crew == "claude"
+            else self.settings.crews.local.model
+        )
+        with transaction(conn):
+            hit_id = hits_repo.create(
+                conn, role="underboss", model=model, racket_id=None, job_id=None, crew=crew
+            )
+            hits_repo.claim_start(conn, hit_id)
+            ledger.write(conn, ACTOR, "audience_woken", detail={"hit": hit_id})
+        self.spawn_audience(self.settings, hit_id)
+        report.audience.append(hit_id)
 
     def _import_tasks(self, conn: sqlite3.Connection, now: datetime, report: TickReport) -> None:
         """Hourly: open tasks labelled for Borgata on each racket's front become jobs (D-029)."""
@@ -773,7 +822,32 @@ def _startable_and_idle(conn: sqlite3.Connection, racket_id: str) -> bool:
     return False
 
 
-def _alive(pid: int, expect: str | None = None) -> bool:
+def _audience_unanswered(conn: sqlite3.Connection) -> bool:
+    """An open spoken question, and no Underboss hit running that could be on it."""
+    return (
+        _open_audience(conn)
+        and not conn.execute(
+            "SELECT 1 FROM hits WHERE role = 'underboss' AND status = 'running' LIMIT 1"
+        ).fetchone()
+    )
+
+
+def _open_audience(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM questions WHERE status = 'open' AND channel = 'audience' LIMIT 1"
+    ).fetchone()
+    return row is not None
+
+
+def _runner_expect(hit: Hit) -> str | tuple[str, ...]:
+    """Process command fragment that proves this pid is still our runner."""
+    name = RUNNER_MODULES.get(hit.role, CAPO_RUNNER)
+    if hit.role == "underboss":
+        return (name, AUDIENCE_RUNNER)
+    return name
+
+
+def _alive(pid: int, expect: str | tuple[str, ...] | None = None) -> bool:
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -782,8 +856,9 @@ def _alive(pid: int, expect: str | None = None) -> bool:
         return True
     if expect is None:
         return True
+    names = (expect,) if isinstance(expect, str) else expect
     out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
-    return expect in out.stdout  # guards against pid reuse after a reboot
+    return any(name in out.stdout for name in names)
 
 
 def _newest_file(root: Path) -> datetime:

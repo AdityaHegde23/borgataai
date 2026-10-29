@@ -1,0 +1,113 @@
+{% from "_icons.html" import icon %}
+<div id="jimmy-live" hx-get="/fragments/jimmy{% if q %}?q={{ q }}{% endif %}"
+     hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="outerHTML">
+  {% set st = board.stats %}
+  <div class="stats">
+    <div class="stat t-accent"><span class="chip">{{ icon("mic") }}</span>
+      <div class="n">{{ st.today }}</div><div class="l">spoken to Jimmy today</div></div>
+    <div class="stat t-ok"><span class="chip">{{ icon("zap") }}</span>
+      <div class="n">{{ st.voice | ms }}</div><div class="l">median time to his voice</div></div>
+    <div class="stat t-info"><span class="chip">{{ icon("sparkles") }}</span>
+      <div class="n">{{ st.brain | ms }}</div><div class="l">median brain time</div></div>
+    <div class="stat t-bad"><span class="chip">{{ icon("activity") }}</span>
+      <div class="n">{{ st.dropped }}</div><div class="l">overheard and dropped today</div></div>
+  </div>
+
+  <section class="panel jm-stage">
+    <h2>{{ icon("activity") }} The flow
+      <span class="spacer"></span>
+      {% if turn %}
+        {% if turn.status == 'open' %}<span class="badge live">thinking</span>
+        {% else %}<span class="badge ok">answered{% if turn.answered_by == 'lfm' %} by LFM{% endif %}</span>{% endif %}
+        {% if q %}<a class="ghost sm button" hx-get="/fragments/jimmy" hx-target="#jimmy-live" hx-swap="outerHTML" href="/jimmy">Follow live</a>{% endif %}
+      {% endif %}
+    </h2>
+    {% if turn %}
+      <div class="jm-q">
+        <span class="muted small">{{ turn.asked_at | ts }}</span>
+        <strong>“{{ turn.question }}”</strong>
+        {% if turn.spoken %}<span class="jm-said">Jimmy: {{ turn.spoken | truncate(180) }}</span>{% endif %}
+      </div>
+      <div class="jm-flow" role="list" aria-label="Stages of this turn">
+        {% for s in turn.stages %}
+          {% if not loop.first %}<div class="jm-wire{% if glow == s.key %} on{% endif %}{% if s.ms is none %} none{% endif %}" aria-hidden="true"><i></i></div>{% endif %}
+          {% set late = s.ms is not none and slow.get(s.key) and s.ms > slow[s.key] %}
+          <div role="listitem" class="jm-node k-{{ s.key }}{% if glow == s.key %} live{% endif %}{% if s.ms is none %} none{% elif late %} slow{% endif %}">
+            <span class="jm-k">{{ s.label }}</span>
+            <b>{% if s.key == 'wake' %}{{ '✓' if s.ms is not none else '–' }}{% else %}{{ s.ms | ms }}{% endif %}</b>
+            <small>{{ s.detail }}</small>
+            {% if s.key == 'brain' and turn.tools %}
+              <div class="jm-branches">
+                {% for t in turn.tools %}
+                  <div class="jm-branch st-{{ t.status }}" title="{{ t.name }} · {{ t.status }}"><span class="mono">{{ t.name }}</span><em>{{ t.ms | ms }}</em></div>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <div class="jm-bar" aria-label="Where the time went">
+        {% for s, pct in turn.shares() %}
+          <i class="k-{{ s.key }}" style="width: {{ '%.2f' | format(pct) }}%" title="{{ s.label }} · {{ s.ms | ms }}"><span>{{ s.label }} {{ s.ms | ms }}</span></i>
+        {% endfor %}
+      </div>
+      <p class="muted small jm-meta">
+        Time to his voice: <strong>{{ turn.to_voice_ms | ms }}</strong>
+        {% if turn.model_calls %} · {{ turn.model_calls }} model call{{ "s" if turn.model_calls != 1 }} · {{ turn.tokens_in }} in / {{ turn.tokens_out }} out tokens{% endif %}
+        {% if turn.tools %} · {{ turn.tools | length }} tool{{ "s" if turn.tools | length != 1 }}{% endif %}
+        · ear {{ turn.ear or "–" }} · brain {{ turn.brain or "–" }} · mouth {{ turn.mouth or "–" }}
+      </p>
+    {% else %}
+      <p class="muted">No spoken turns yet. Say “Jimmy” and ask him something; each stage shows up here as it happens.</p>
+    {% endif %}
+  </section>
+
+  <div class="grid-2">
+    <section class="panel">
+      <h2>{{ icon("message") }} Recent turns <span class="spacer"></span><span class="muted small">click one to see its flow</span></h2>
+      <div class="jm-turns">
+        {% for t in board.turns %}
+          <a class="jm-turn{% if turn and t.qid == turn.qid %} on{% endif %}" href="/jimmy?q={{ t.qid }}"
+             hx-get="/fragments/jimmy?q={{ t.qid }}" hx-target="#jimmy-live" hx-swap="outerHTML">
+            <div class="row"><strong>{{ t.question | truncate(64) }}</strong><span class="spacer"></span><span class="mono">{{ t.to_voice_ms | ms }}</span></div>
+            <small class="muted">{{ t.asked_at | ts }} · {{ t.ear or "–" }} → {{ t.brain or "–" }} → {{ t.mouth or "–" }}{% if t.tools %} · {{ t.tools | length }} tool{{ "s" if t.tools | length != 1 }}{% endif %}</small>
+            <div class="jm-bar sm" aria-hidden="true">{% for s, pct in t.shares() %}<i class="k-{{ s.key }}" style="width: {{ '%.2f' | format(pct) }}%"></i>{% endfor %}</div>
+          </a>
+        {% else %}
+          <p class="muted small">Nothing yet.</p>
+        {% endfor %}
+      </div>
+    </section>
+    <div class="stack">
+      <section class="panel">
+        <h2>{{ icon("search") }} Compare engines</h2>
+        {% if board.compare %}
+          <table class="jm-table">
+            <thead><tr><th>Stage</th><th>Ran on</th><th>Turns</th><th>Median</th></tr></thead>
+            <tbody>
+              {% for c in board.compare %}
+                <tr><td>{{ {"ear": "Ear", "brain": "Brain", "mouth": "Mouth", "voice": "Time to voice"}[c.stage] }}</td>
+                  <td class="mono">{{ c.backend }}</td><td>{{ c.turns }}</td><td class="mono">{{ c.median_ms | ms }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <p class="muted small">From the last {{ board.turns | length }} turns. Switch engines under Setup and compare here.</p>
+        {% else %}
+          <p class="muted small">Appears after the first timed turn.</p>
+        {% endif %}
+      </section>
+      <section class="panel">
+        <h2>{{ icon("inbox") }} Ear log <span class="spacer"></span><span class="muted small">timings only, never words</span></h2>
+        <div class="jm-log">
+          {% for e in board.events %}
+            {% set a = e.attrs %}
+            <div><span>{{ e.at.astimezone().strftime("%I:%M:%S %p") }}</span>
+              {{ e.name[4:] }}{% if a.get("borgata.ear.phase") %} · {{ a["borgata.ear.phase"] }}{% endif %}{% if a.get("borgata.ear.backend") %} · {{ a["borgata.ear.backend"] }}{% endif %}{% if a.get("borgata.ear.decision") %} · {{ a["borgata.ear.decision"] }}{% endif %}{% if e.ms %} · {{ e.ms | ms }}{% endif %}</div>
+          {% else %}
+            <p class="muted small">The ear hasn't logged anything yet.</p>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
