@@ -291,7 +291,12 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 ### D-051 to D-058 · 2026-10-25 · Jimmy (the Audience)
 Moved to [`docs/jimmy/DECISIONS.md`](jimmy/DECISIONS.md), with Jimmy's later decisions (J-001 onward).
 
-### D-059 · 2026-10-28 · Two Ollama slots, sized to memory
+### D-059 · 2026-10-28 · Two Ollama slots, sized to memory (superseded by D-060)
 **Decision:** Ollama runs `NUM_PARALLEL 2` with a 64k context and a `q8_0` KV cache (flash attention on), replacing §6.2's `NUM_PARALLEL 4` and `KEEP_ALIVE -1`; keep-alive is `10m` (Don's rule) and `OLLAMA_CONTEXT_LENGTH` is set to match `[crews.local] num_ctx`. The engine's local lanes (`local_capo_lanes + local_agent_lanes`) must not exceed `NUM_PARALLEL`. Claude Code dev sessions on Qwen (`scripts/claude-qwen.sh`) may run two subagents at once.
 **Why:** on 48 GB the GPU gets ~36 GB. Weights are ~17 GB and each 64k slot is ~16 GB at f16, ~8 GB at q8_0, so four slots never fit and two fit only with q8_0. More slots would spill to CPU and slow every hit. Estimate, to confirm with `ollama ps` (§19).
 **Undo:** `launchctl setenv OLLAMA_NUM_PARALLEL 1`, `local_agent_lanes = 0`.
+
+### D-060 · 2026-10-29 · Tell Claude Code the real window; Q8_0 at 128k, one slot
+**Decision:** every local Claude Code hit (the `local` crew, `scripts/qwen-capo.sh`, `scripts/claude-qwen.sh`) sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to `num_ctx`, and the scripts also set the prefix-stable switches the crew already used (#35). `num_ctx` and `OLLAMA_CONTEXT_LENGTH` go to 131072. The local model is `qwen3.8:27b` at Q8_0 (the old Q4_K_M stays as `qwen3.8:27b-q4_K_M`). Ollama runs one slot and one loaded model.
+**Why:** the 2026-10-28 overnight run got 0 commits. 11 of 15 hits died with Ollama 500 "no user query found in messages" after 21–52 steps, every one at 45–64k input tokens: Claude Code assumed a 200k window and never compacted, Ollama dropped the oldest turns (the task) to fit 64k, and Qwen's template refuses a conversation with no user query. The rest timed out: `qwen-capo.sh` lacked the prefix-stable switches, so each step re-read the whole prompt (1–2 min). D-059's two slots were wrong too: Ollama logs "model architecture does not currently support parallel requests" for qwen35, and the model's cache is far smaller than D-059 estimated (Q8_0 at 128k: 32 GB, 100% GPU).
+**Undo:** remove the variable from `crews/local_ollama.py` and the scripts; `num_ctx` back to 65536.

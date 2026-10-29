@@ -20,7 +20,7 @@ from borgata.models import CrewName
 PREFIX_STABLE_ENV = {
     # Turn off mid-conversation system turns; the environment goes into the first user turn.
     "CLAUDE_CODE_MODEL_CAPABILITIES": "-mid_conv_system",
-    # The token countdown means nothing for a 64k local context; don't send it.
+    # The token countdown means nothing for a local context; don't send it.
     "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "off",
 }
 
@@ -39,6 +39,10 @@ class LocalOllamaCrew:
             "ANTHROPIC_AUTH_TOKEN": "ollama",
             "ANTHROPIC_API_KEY": "",
             **PREFIX_STABLE_ENV,
+            # Claude Code assumes 200k for a model it doesn't know, so it never compacts. Past
+            # num_ctx Ollama drops the oldest turns, the task with them, and Qwen's template
+            # then fails every retry with 500 "no user query found in messages" (D-060).
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(self.settings.num_ctx),
         }
 
     def claude_args(self, budget_usd: float | None) -> list[str]:

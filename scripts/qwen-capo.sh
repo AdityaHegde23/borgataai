@@ -16,7 +16,8 @@
 # Env overrides: QWEN_CAPO_MODEL (default qwen3.8:27b), OLLAMA_URL (default http://localhost:11434),
 #   QWEN_CAPO_BASE (branch a new turf starts from; default HEAD),
 #   QWEN_CAPO_ALLOW (extra --allowedTools entries, one per line),
-#   QWEN_CAPO_ADD_DIR (one extra directory the hit may read and write).
+#   QWEN_CAPO_ADD_DIR (one extra directory the hit may read and write),
+#   QWEN_CAPO_CTX (the model's context window = OLLAMA_CONTEXT_LENGTH; default 131072).
 set -euo pipefail
 
 die() { echo "qwen-capo: $*" >&2; exit 1; }
@@ -34,6 +35,7 @@ fi
 model=${QWEN_CAPO_MODEL:-qwen3.8:27b}
 ollama_url=${OLLAMA_URL:-http://localhost:11434}
 base=${QWEN_CAPO_BASE:-HEAD}
+ctx=${QWEN_CAPO_CTX:-131072}
 
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repo"
 git -C "$repo" rev-parse --verify -q HEAD >/dev/null || die "repo has no commits yet; commit first"
@@ -96,6 +98,9 @@ env -i \
   ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
   ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" \
   CLAUDE_CODE_SUBAGENT_MODEL="$model" \
+  CLAUDE_CODE_MAX_CONTEXT_TOKENS="$ctx" \
+  CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system \
+  CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off \
   claude -p "$contract" \
     --model "$model" \
     --output-format json \

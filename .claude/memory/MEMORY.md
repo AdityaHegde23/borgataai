@@ -5,4 +5,5 @@
 - [Build status](build-status.md) — everything merged to main; backlog #51-58 low priority
 - [Merge authorization](merge-authorization.md) — Don wants Claude to merge Borgata PRs; use REST API, target main, no stacks
 - [Decide, don't ask](decide-dont-ask.md) — take the recommended option and keep going; asking cost a lost day
-- [Local session rules](local-session-rules.md) — on the local model: max two subagents at once (D-059), queue the rest
+- [Local session rules](local-session-rules.md) — on the local model: queue subagents, one at a time (D-060)
+- [Ollama 500 on long hits](ollama-no-user-query-500.md) — context overflow; set CLAUDE_CODE_MAX_CONTEXT_TOKENS + prefix switches (D-060); one conversation at a time

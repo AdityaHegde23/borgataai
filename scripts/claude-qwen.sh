@@ -5,15 +5,16 @@
 #
 # - Every model alias (opus, sonnet, haiku) and every subagent maps to the local model,
 #   so nothing in the session reaches a Claude model or a real API key.
-# - Ollama serves two requests at once (D-059, docs/PROJECT.md §6.2), so at most two
-#   subagents should run in parallel; queue the rest.
-# - Ollama must run with OLLAMA_CONTEXT_LENGTH=65536 or the system prompt is cut off.
+# - Ollama serves one request at a time for qwen3.8 (D-060), so subagents queue.
+# - QWEN_CAPO_CTX must equal Ollama's OLLAMA_CONTEXT_LENGTH (default 131072): Claude Code
+#   compacts before it, instead of Ollama silently dropping the oldest turns (D-060).
 #
 # Env overrides: QWEN_CAPO_MODEL (default qwen3.8:27b), OLLAMA_URL (default http://localhost:11434)
 set -euo pipefail
 
 model=${QWEN_CAPO_MODEL:-qwen3.8:27b}
 ollama_url=${OLLAMA_URL:-http://localhost:11434}
+ctx=${QWEN_CAPO_CTX:-131072}
 
 command -v claude >/dev/null || { echo "claude-qwen: claude CLI not on PATH" >&2; exit 1; }
 curl -fsS "$ollama_url/api/tags" >/dev/null || { echo "claude-qwen: Ollama not reachable at $ollama_url" >&2; exit 1; }
@@ -25,5 +26,9 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL="$model"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="$model"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$model"
 export CLAUDE_CODE_SUBAGENT_MODEL="$model"
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$ctx"
+# Keep the prompt append-only so Ollama reuses its cache (issue #35, crews/local_ollama.py).
+export CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system
+export CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off
 
 exec claude --model "$model" "$@"

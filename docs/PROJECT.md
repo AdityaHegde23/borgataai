@@ -239,31 +239,22 @@ Designed for a single Apple Silicon Mac with plenty of unified memory (e.g. 48 G
 
 ```bash
 launchctl setenv OLLAMA_KEEP_ALIVE 10m
-launchctl setenv OLLAMA_MAX_LOADED_MODELS 2      # qwen + nomic-embed-text
-launchctl setenv OLLAMA_NUM_PARALLEL 2           # = local_capo_lanes + local_agent_lanes (D-059)
-launchctl setenv OLLAMA_CONTEXT_LENGTH 65536     # = [crews.local] num_ctx
-launchctl setenv OLLAMA_FLASH_ATTENTION 1        # required for a quantized KV cache
+launchctl setenv OLLAMA_MAX_LOADED_MODELS 1      # one 27B build resident at a time
+launchctl setenv OLLAMA_NUM_PARALLEL 1           # qwen35 serves one request at a time anyway (D-060)
+launchctl setenv OLLAMA_CONTEXT_LENGTH 131072    # = [crews.local] num_ctx
+launchctl setenv OLLAMA_FLASH_ATTENTION 1
 launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0
 ```
 
-Restart the Ollama app after changing these.
+With Homebrew, put the same keys in `~/Library/LaunchAgents/sh.brew.ollama.plist` (`EnvironmentVariables`) and restart with `launchctl kickstart -k gui/$(id -u)/sh.brew.ollama`: `brew services restart` rebuilds the plist and drops them.
 
-**Memory budget (48 GB example, D-059).** KV cache is allocated for `num_ctx × NUM_PARALLEL`, and macOS lets the GPU wire about 75% of unified memory (~36 GB on 48 GB). Claude Code needs ≥ 64k context for its system prompt and tool definitions. Estimates for the dense 27B model (Q4_K_M, ~17 GB weights):
-
-| Slots × context | KV cache | Total | Fits 36 GB? |
-|---|---|---|---|
-| 1 × 64k, f16 | ~16 GB | ~33 GB | yes |
-| 2 × 64k, f16 | ~32 GB | ~49 GB | no |
-| **2 × 64k, q8_0** | **~16 GB** | **~33 GB** | **yes (default)** |
-| 4 × 64k, q8_0 | ~32 GB | ~49 GB | no |
-
-Two slots is the ceiling on 48 GB: one for the local Capo lane and one for the local agent lane (Consigliere ticks, Underboss ticks and Jimmy's Audience turns share it). The engine's lanes in `[engine]` must not add up to more than `NUM_PARALLEL`, or the extra request waits inside Ollama where the engine can't see it. Parallel slots don't double speed: generation is memory-bandwidth bound, so two streams give roughly 1.3–1.6× total output, each stream slower. Check with `ollama ps` under load: `PROCESSOR` must read `100% GPU`; any CPU share means the cache spilled, so drop to `NUM_PARALLEL 1` and `local_agent_lanes = 0`.
+**Context and memory (D-060).** Every local Claude Code hit gets `CLAUDE_CODE_MAX_CONTEXT_TOKENS = num_ctx`. Claude Code assumes 200k for a model it doesn't know and never compacts; past `num_ctx` Ollama drops the oldest turns, the task with them, and Qwen's template then fails every retry with 500 "no user query found in messages". `qwen3.8:27b` is a hybrid (mostly linear-attention) model, so its context cache is small: q8_0 weights at 128k measure 32 GB, 100% GPU, on a 48 GB Mac. Ollama doesn't run parallel requests for this architecture, so local lanes beyond one Capo and one agent only queue inside Ollama.
 
 ### 6.3 Models
 
 | Purpose | Model | Notes |
 |---|---|---|
-| Local crew: Capo, Consigliere, Underboss agent | `qwen3.8:27b` (installed; 27.3B dense, Q4_K_M, tools + thinking, 262k context) | One model for every local role; per-role Modelfiles set `num_ctx` and temperature |
+| Local crew: Capo, Consigliere, Underboss agent | `qwen3.8:27b` (installed; 27.3B hybrid attention, **Q8_0** since D-060 — Q4_K_M kept as `qwen3.8:27b-q4_K_M` — tools + thinking, 262k context) | One model for every local role; per-role Modelfiles set `num_ctx` and temperature |
 | Benchmark alternatives (optional) | `qwen3-coder:30b`, `qwen3:30b-a3b` | MoE; compare on the replay benchmark (§18) |
 | Embeddings (old jobs) | `nomic-embed-text` | Phase 7 |
 
@@ -1088,7 +1079,7 @@ Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,b
 - First real replay 2026-09-25 (`bench/reports/`, job: add `job add`/`job list` CLI): plain local 1634 s vetted; plain Claude 104 s vetted, $0.49; Borgata with Qwen as Consigliere 1503 s → PR, vetting passed, wrote a dossier page; Borgata fallback 1325 s → PR. All local runs $0. Convention match was low (4–12%) because the real commit also touched unrelated files; prefer single-purpose commits as cases.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
-- [ ] Real memory headroom: confirm D-059's estimate (`NUM_PARALLEL 2`, 64k, `q8_0`) with `ollama ps` while a local Capo and an agent tick run together.
+- [x] Memory headroom (2026-10-29): Q8_0 at 128k is 32 GB, 100% GPU; Ollama serves this architecture one request at a time (D-060).
 - [x] How a Claude-crew Consigliere or Underboss agent authenticates: Keychain API key via `langchain-anthropic`, else the tick runs on the local crew (D-011). Capo hits use Claude Code's own auth.
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.

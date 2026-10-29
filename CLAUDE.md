@@ -93,7 +93,7 @@ Hybrid, and a small version of Borgata's own model:
   ```
 
   It runs `qwen3.8:27b` through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
-- **Interactive Qwen session:** `scripts/claude-qwen.sh` runs Claude Code itself on Qwen, with every model alias and subagent mapped to it. At most two subagents at once (Ollama's two slots, D-059).
+- **Interactive Qwen session:** `scripts/claude-qwen.sh` runs Claude Code itself on Qwen, with every model alias and subagent mapped to it. Ollama serves one request at a time for this model, so subagents queue (D-060).
 - **Nothing from Qwen merges without review.** Claude reviews the job branch (`git log -p main..agent/<slug>`), runs tests, ruff and pyright, and fixes or re-delegates. Merging is Don's call.
 - Qwen prompts must be self-contained: name the files, the spec section, the acceptance check, and what not to touch.
 

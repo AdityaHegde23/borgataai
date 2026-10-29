@@ -4,10 +4,12 @@
 # Usage: scripts/overnight.sh [--until HH:MM] [--no-push]
 #
 # 1. J0 (the eval harness) alone, on agent/night-eval.
-# 2. Two lanes in parallel, one per Ollama slot (D-059), each on its own branch built
-#    from night-eval: Lane A (agent/night-a) speed and voice, Lane B (agent/night-b)
-#    tasks, Mac apps and the day. Each lane runs its task list in order, then loops
-#    LOOP.md until the deadline, a SATISFIED file, or three runs in a row with no commit.
+# 2. Two lanes, one after the other (Ollama serves one request at a time for qwen3.8, and
+#    two conversations sharing the slot would evict each other's prompt cache; D-060),
+#    each on its own branch built from night-eval: Lane A (agent/night-a) speed and voice,
+#    Lane B (agent/night-b) tasks, Mac apps and the day. Each lane runs its task list in
+#    order; then LOOP.md alternates between the lanes until the deadline, a SATISFIED
+#    file, or three runs in a row with no commit on that lane.
 # 3. A morning summary, an Omertà check (gitleaks) on each branch, then a push of the
 #    lane branches to origin (never main, never a merge).
 #
@@ -71,8 +73,8 @@ preflight() {
   git rev-parse --verify -q "$base" >/dev/null || { log "no branch $base"; exit 1; }
   curl -fsS http://localhost:11434/api/tags >/dev/null || { log "Ollama is not running"; exit 1; }
   local slots; slots=$(launchctl getenv OLLAMA_NUM_PARALLEL)
-  [[ $slots == 2 ]] || log "warning: OLLAMA_NUM_PARALLEL is '${slots:-unset}', expected 2 (D-059)"
-  log "stopping the family so the Capos get both Ollama slots"
+  [[ $slots == 1 ]] || log "warning: OLLAMA_NUM_PARALLEL is '${slots:-unset}', expected 1 (D-060)"
+  log "stopping the family so the Capos have Ollama to themselves"
   UV_SYSTEM_CERTS=1 uv run borgata stop >>"$runner_log" 2>&1 || log "borgata stop failed; continuing"
 }
 
@@ -124,24 +126,25 @@ EOF
   echo "$out"
 }
 
-# lane <A|B> <slug> <from> <focus> <task ids...>
-lane() {
-  local name=$1 slug=$2 from=$3 focus=$4; shift 4
-  local id iter=1 dry=0
+# tasks <slug> <from> <task ids...>
+tasks() {
+  local slug=$1 from=$2 id; shift 2
   for id in "$@"; do
     time_left || { log "[$slug] out of time before $id"; return; }
     run_hit "$slug" "$from" "$TASK_MIN" "$id" "$repo/$dir/prompts/$id.md"
   done
-  while time_left; do
-    if git show "agent/$slug:$dir/SATISFIED-$name" >/dev/null 2>&1; then
-      log "[$slug] lane $name says it is satisfied; stopping"; return
-    fi
-    run_hit "$slug" "$from" "$LOOP_MIN" "loop$iter" "$(render_loop "$name" "$iter" "$focus")"
-    if (( LAST_COMMITS == 0 )); then dry=$(( dry + 1 )); else dry=0; fi
-    (( dry >= 3 )) && { log "[$slug] three runs without a commit; stopping lane $name"; return; }
-    iter=$(( iter + 1 ))
-  done
-  log "[$slug] deadline reached"
+}
+
+# One loop iteration for a lane; returns 1 when the lane is done (satisfied or dry).
+loop_once() {
+  local name=$1 slug=$2 from=$3 focus=$4 iter=$5 dry_var=$6
+  if git show "agent/$slug:$dir/SATISFIED-$name" >/dev/null 2>&1; then
+    log "[$slug] lane $name says it is satisfied"; return 1
+  fi
+  run_hit "$slug" "$from" "$LOOP_MIN" "loop$iter" "$(render_loop "$name" "$iter" "$focus")"
+  if (( LAST_COMMITS == 0 )); then eval "$dry_var=\$(( $dry_var + 1 ))"; else eval "$dry_var=0"; fi
+  (( ${!dry_var} >= 3 )) && { log "[$slug] three runs without a commit; lane $name stops"; return 1; }
+  return 0
 }
 
 morning() {
@@ -187,16 +190,18 @@ main() {
   run_hit night-eval "$base" 90 J0 "$repo/$dir/prompts/J0.md"
   local from=$base
   git rev-parse -q --verify agent/night-eval >/dev/null && from=agent/night-eval
-  lane A night-a "$from" \
-    "Speed and voice: time to first sound, brain latency, turn-taking, how natural he sounds, conversation quality." \
-    J1 J2 J3 J4 J5 J6 J7 J8 J15 &
-  local a=$!
-  sleep 45   # let lane A's worktree settle before lane B adds its own
-  lane B night-b "$from" \
-    "Usefulness through the day: tasks, reminders, the Mac's own apps and data, proactive help, new capabilities." \
-    J9 J10 J11 J12 J13 J14 &
-  local b=$!
-  wait "$a" "$b"
+  local focus_a="Speed and voice: time to first sound, brain latency, turn-taking, how natural he sounds, conversation quality."
+  local focus_b="Usefulness through the day: tasks, reminders, the Mac's own apps and data, proactive help, new capabilities."
+  tasks night-a "$from" J1 J2 J3 J4 J5 J6 J7 J8 J15
+  tasks night-b "$from" J9 J10 J11 J12 J13 J14
+  local iter=1 a_on=1 b_on=1 dry_a=0 dry_b=0
+  while time_left && (( a_on || b_on )); do
+    (( a_on )) && { loop_once A night-a "$from" "$focus_a" "$iter" dry_a || a_on=0; }
+    time_left || break
+    (( b_on )) && { loop_once B night-b "$from" "$focus_b" "$iter" dry_b || b_on=0; }
+    iter=$(( iter + 1 ))
+  done
+  log "loops done (deadline or both lanes stopped)"
   morning
   push_branches
   log "night $night done"
