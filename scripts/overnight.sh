@@ -43,9 +43,13 @@ log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$runner_log" >&2; 
 deadline=$(date -j -f '%Y-%m-%d %H:%M' "$(date +%Y-%m-%d) $until_hm" +%s)
 (( deadline <= $(date +%s) )) && deadline=$(( deadline + 86400 ))
 
-TASK_MIN=60     # wall clock per task hit
-LOOP_MIN=75     # wall clock per loop iteration
+TASK_MIN=90     # wall clock per task hit
+LOOP_MIN=90     # wall clock per loop iteration
 MIN_LEFT=20     # don't start a hit with less than this left
+FOCUS="Work fast: every step is slow on this machine. Read only the files the task names \
+and what they import directly; no surveys of the codebase. Make your first edit within 10 \
+steps. Commit as soon as one piece works and tests pass, then keep going; uncommitted work \
+is lost when the clock runs out."
 
 export QWEN_CAPO_ADD_DIR="$shared"
 export QWEN_CAPO_ALLOW="WebFetch
@@ -91,7 +95,9 @@ run_hit() {
   before=$(git rev-parse -q --verify "agent/$slug" || echo none)
   start=$(date +%s)
   log "[$slug] start $label (limit ${minutes}m)"
-  QWEN_CAPO_BASE=$from UV_SYSTEM_CERTS=1 scripts/qwen-capo.sh "$slug" "@$prompt" \
+  # Local steps are slow: hits that surveyed the codebase first ran out the clock (D-061).
+  { printf '%s\n\n' "$FOCUS"; cat "$prompt"; } >"$logs/$slug-$label.prompt.md"
+  QWEN_CAPO_BASE=$from UV_SYSTEM_CERTS=1 scripts/qwen-capo.sh "$slug" "@$logs/$slug-$label.prompt.md" \
     >"$logs/$slug-$label.json" 2>>"$logs/$slug.stderr" &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
@@ -187,7 +193,7 @@ main() {
   log "night $night starts; deadline $(date -r "$deadline" '+%a %H:%M')"
   caffeinate -i -m -w $$ &
   preflight
-  run_hit night-eval "$base" 90 J0 "$repo/$dir/prompts/J0.md"
+  run_hit night-eval "$base" 120 J0 "$repo/$dir/prompts/J0.md"
   local from=$base
   git rev-parse -q --verify agent/night-eval >/dev/null && from=agent/night-eval
   local focus_a="Speed and voice: time to first sound, brain latency, turn-taking, how natural he sounds, conversation quality."

@@ -254,7 +254,7 @@ With Homebrew, put the same keys in `~/Library/LaunchAgents/sh.brew.ollama.plist
 
 | Purpose | Model | Notes |
 |---|---|---|
-| Local crew: Capo, Consigliere, Underboss agent | `qwen3.8:27b` (installed; 27.3B hybrid attention, **Q8_0** since D-060 — Q4_K_M kept as `qwen3.8:27b-q4_K_M` — tools + thinking, 262k context) | One model for every local role; per-role Modelfiles set `num_ctx` and temperature |
+| Local crew: Capo, Consigliere, Underboss agent | `qwen3.8:27b` (installed; 27.8B hybrid attention, the **MLX build** (`qwen3.8:27b-mlx`, nvfp4) since D-061 — `-q4_K_M` and `-q8_0` kept — tools + thinking, 262k context) | One model for every local role; per-role Modelfiles set `num_ctx` and temperature |
 | Benchmark alternatives (optional) | `qwen3-coder:30b`, `qwen3:30b-a3b` | MoE; compare on the replay benchmark (§18) |
 | Embeddings (old jobs) | `nomic-embed-text` | Phase 7 |
 
@@ -1079,7 +1079,7 @@ Run: `uv run borgata bench run bench/cases.example.yaml [--configs plain_local,b
 - First real replay 2026-09-25 (`bench/reports/`, job: add `job add`/`job list` CLI): plain local 1634 s vetted; plain Claude 104 s vetted, $0.49; Borgata with Qwen as Consigliere 1503 s → PR, vetting passed, wrote a dossier page; Borgata fallback 1325 s → PR. All local runs $0. Convention match was low (4–12%) because the real commit also touched unrelated files; prefer single-purpose commits as cases.
 - [ ] Qwen reliability as a Capo on real jobs, and as a tool-calling Consigliere/Underboss agent; measure in the benchmark.
 - [x] Ollama 0.34.2 serves the Anthropic-compatible endpoint (`/v1/messages`); no router needed.
-- [x] Memory headroom (2026-10-29): Q8_0 at 128k is 32 GB, 100% GPU; Ollama serves this architecture one request at a time (D-060).
+- [x] Memory headroom (2026-10-29): Q8_0 at 128k is 32 GB, 100% GPU; Ollama serves this architecture one request at a time (D-060). The MLX build is 18 GB and the fastest measured (D-061).
 - [x] How a Claude-crew Consigliere or Underboss agent authenticates: Keychain API key via `langchain-anthropic`, else the tick runs on the local crew (D-011). Capo hits use Claude Code's own auth.
 - [ ] Right default for the per-tick step budget (start at 25; tune from tick logs).
 - [ ] Terms for unattended headless Claude Code use, and policy on agent-authored PRs, for each racket owner.

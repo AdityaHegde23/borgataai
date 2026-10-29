@@ -18,4 +18,5 @@ plus CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system and CLAUDE_CODE_TOTAL_TOKEN
 Ollama runs qwen35-arch one request at a time, so run one Claude Code conversation at a time
 (two would evict each other's cache). Restart Ollama with `launchctl kickstart -k`, not
 `brew services restart` (it rebuilds the plist and drops the env keys).
+Speed (D-061): the MLX build (`qwen3.8:27b-mlx`) is fastest here; q8_0 at 7-9 tok/s was too slow for agent hits.
 Related: [[local-session-rules]], [[borgata-routing-rules]].
