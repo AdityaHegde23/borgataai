@@ -52,6 +52,18 @@ steps. Commit as soon as one piece works and tests pass, then keep going; uncomm
 is lost when the clock runs out. Never write that tests pass unless you ran them in this \
 session; the runner re-checks every hit."
 
+replies="$shared/TASK-REPLIES.md"   # one section per hit, written by the hit; the runner adds its check
+CLOSE="## Before you stop (required)
+1. **Rethink.** Re-read the task above and its acceptance list, then read your whole diff
+   (git diff and git log on this branch). Ask: does it do exactly what was asked? What would
+   break it? Did anything else stop working? Fix what you find.
+2. **Validate for real.** Run uv run pytest -q, uv run ruff check . and uv run pyright yourself,
+   fix every failure, and commit. Only then is the task done.
+3. **Report.** Append a section to $replies (create it if missing) headed
+   \"## @LABEL@ · <one-line title>\" with: **Status** (done, partial or blocked); **What I did**
+   (files and behaviour); **How I validated** (the exact commands and their last result lines);
+   **Doubts and what's left**; **Questions for Don**. Be plain and honest: partial is fine,
+   a false \"done\" is not. The runner re-runs the checks and adds its own line under yours."
 export QWEN_CAPO_ADD_DIR="$shared"
 export QWEN_CAPO_HARNESS=qwen   # Qwen Code, not Claude Code (D-062)
 export QWEN_CAPO_ALLOW="WebFetch
@@ -104,6 +116,8 @@ verify_hit() {
   tests=$(cd "$turf" && UV_SYSTEM_CERTS=1 uv run pytest -q -p no:cacheprovider 2>&1 | tail -1)
   lint=$(cd "$turf" && uv run ruff check . >/dev/null 2>&1 && echo clean || echo errors)
   log "[$slug] verify after $label: pytest: $tests; ruff: $lint"
+  printf '\n> **Runner check after %s** (%s): pytest: %s; ruff: %s; commits this hit: +%s\n' \
+    "$label" "$(date '+%H:%M')" "$tests" "$lint" "${LAST_COMMITS:-0}" >>"$replies"
 }
 
 # run_hit <slug> <base> <minutes> <label> <prompt-file>
@@ -114,7 +128,8 @@ run_hit() {
   start=$(date +%s)
   log "[$slug] start $label (limit ${minutes}m)"
   # Local steps are slow: hits that surveyed the codebase first ran out the clock (D-061).
-  { printf '%s\n\n' "$FOCUS"; cat "$prompt"; } >"$logs/$slug-$label.prompt.md"
+  { printf '%s\n\n' "$FOCUS"; cat "$prompt"; printf '\n\n%s\n' "${CLOSE//@LABEL@/$label}"; } \
+    >"$logs/$slug-$label.prompt.md"
   QWEN_CAPO_BASE=$from UV_SYSTEM_CERTS=1 scripts/qwen-capo.sh "$slug" "@$logs/$slug-$label.prompt.md" \
     >"$logs/$slug-$label.json" 2>>"$logs/$slug.stderr" &
   pid=$!
@@ -134,8 +149,8 @@ run_hit() {
 try: print(json.load(open(sys.argv[1])).get("is_error"))
 except Exception: print("no-json")' "$logs/$slug-$label.json")
   log "[$slug] end $label: exit=$status is_error=$err commits=+$commits time=$(( ($(date +%s) - start) / 60 ))m"
-  verify_hit "$slug" "$label"
   LAST_COMMITS=$commits
+  verify_hit "$slug" "$label"
 }
 
 time_left() { (( deadline - $(date +%s) > MIN_LEFT * 60 )); }
@@ -177,7 +192,7 @@ morning() {
   {
     echo "# Morning — $night"
     echo
-    echo "Runner log: \`$runner_log\`. Night log: \`$dir/NIGHTLOG.md\` on each branch."
+    echo "Runner log: \`$runner_log\`. Task replies: \`$replies\`. Night log: \`$dir/NIGHTLOG.md\` on each branch."
     for b in night-eval night-a night-b; do
       git rev-parse -q --verify "agent/$b" >/dev/null || continue
       echo; echo "## agent/$b"; echo
