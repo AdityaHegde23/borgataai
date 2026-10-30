@@ -49,9 +49,11 @@ MIN_LEFT=20     # don't start a hit with less than this left
 FOCUS="Work fast: every step is slow on this machine. Read only the files the task names \
 and what they import directly; no surveys of the codebase. Make your first edit within 10 \
 steps. Commit as soon as one piece works and tests pass, then keep going; uncommitted work \
-is lost when the clock runs out."
+is lost when the clock runs out. Never write that tests pass unless you ran them in this \
+session; the runner re-checks every hit."
 
 export QWEN_CAPO_ADD_DIR="$shared"
+export QWEN_CAPO_HARNESS=qwen   # Qwen Code, not Claude Code (D-062)
 export QWEN_CAPO_ALLOW="WebFetch
 Bash(uv add*)
 Bash(uv remove*)
@@ -88,6 +90,22 @@ kill_tree() {
   kill -TERM "$pid" 2>/dev/null
 }
 
+# verify_hit <slug> <label>: the runner's own check; a hit's word on its tests isn't evidence
+# (a Qwen Code J1 wrote "all green" without ever running them; D-062). Uncommitted work is
+# kept as a patch, then cleared so the next task starts from the branch.
+verify_hit() {
+  local slug=$1 label=$2 turf="$turf_root/$1" tests lint
+  [[ -d $turf ]] || return 0
+  if [[ -n $(git -C "$turf" status --porcelain) ]]; then
+    git -C "$turf" add -A && git -C "$turf" diff --cached >"$logs/$slug-$label.uncommitted.patch"
+    git -C "$turf" reset -q --hard && git -C "$turf" clean -qfd
+    log "[$slug] $label left uncommitted work: saved $slug-$label.uncommitted.patch"
+  fi
+  tests=$(cd "$turf" && UV_SYSTEM_CERTS=1 uv run pytest -q -p no:cacheprovider 2>&1 | tail -1)
+  lint=$(cd "$turf" && uv run ruff check . >/dev/null 2>&1 && echo clean || echo errors)
+  log "[$slug] verify after $label: pytest: $tests; ruff: $lint"
+}
+
 # run_hit <slug> <base> <minutes> <label> <prompt-file>
 run_hit() {
   local slug=$1 from=$2 minutes=$3 label=$4 prompt=$5
@@ -116,6 +134,7 @@ run_hit() {
 try: print(json.load(open(sys.argv[1])).get("is_error"))
 except Exception: print("no-json")' "$logs/$slug-$label.json")
   log "[$slug] end $label: exit=$status is_error=$err commits=+$commits time=$(( ($(date +%s) - start) / 60 ))m"
+  verify_hit "$slug" "$label"
   LAST_COMMITS=$commits
 }
 
@@ -199,7 +218,7 @@ main() {
   local focus_a="Speed and voice: time to first sound, brain latency, turn-taking, how natural he sounds, conversation quality."
   local focus_b="Usefulness through the day: tasks, reminders, the Mac's own apps and data, proactive help, new capabilities."
   tasks night-a "$from" J1 J2 J3 J4 J5 J6 J7 J8 J15
-  tasks night-b "$from" J9 J10 J11 J12 J13 J14
+  tasks night-b "$from" J9 J10 J11 J12 J13 J14 J16 J17 J18 J22 J23 J19 J20 J21 J24
   local iter=1 a_on=1 b_on=1 dry_a=0 dry_b=0
   while time_left && (( a_on || b_on )); do
     (( a_on )) && { loop_once A night-a "$from" "$focus_a" "$iter" dry_a || a_on=0; }

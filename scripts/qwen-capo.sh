@@ -17,7 +17,9 @@
 #   QWEN_CAPO_BASE (branch a new turf starts from; default HEAD),
 #   QWEN_CAPO_ALLOW (extra --allowedTools entries, one per line),
 #   QWEN_CAPO_ADD_DIR (one extra directory the hit may read and write),
-#   QWEN_CAPO_CTX (the model's context window = OLLAMA_CONTEXT_LENGTH; default 131072).
+#   QWEN_CAPO_CTX (the model's context window = OLLAMA_CONTEXT_LENGTH; default 131072),
+#   QWEN_CAPO_HARNESS (claude, the default, or qwen for Qwen Code; D-062),
+#   QWEN_CAPO_WALL (qwen only: Qwen Code's own --max-wall-time, e.g. 85m).
 set -euo pipefail
 
 die() { echo "qwen-capo: $*" >&2; exit 1; }
@@ -36,10 +38,12 @@ model=${QWEN_CAPO_MODEL:-qwen3.8:27b}
 ollama_url=${OLLAMA_URL:-http://localhost:11434}
 base=${QWEN_CAPO_BASE:-HEAD}
 ctx=${QWEN_CAPO_CTX:-131072}
+harness=${QWEN_CAPO_HARNESS:-claude}
+[[ $harness == claude || $harness == qwen ]] || die "QWEN_CAPO_HARNESS must be claude or qwen"
 
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repo"
 git -C "$repo" rev-parse --verify -q HEAD >/dev/null || die "repo has no commits yet; commit first"
-command -v claude >/dev/null || die "claude CLI not on PATH"
+command -v "$harness" >/dev/null || die "$harness CLI not on PATH"
 curl -fsS "$ollama_url/api/tags" >/dev/null || die "Ollama not reachable at $ollama_url"
 
 turf_root="$(dirname "$repo")/$(basename "$repo")-turf"
@@ -81,16 +85,60 @@ Job:
 $prompt"
 
 cd "$turf"
-env -i \
-  HOME="$HOME" \
-  USER="${USER:-}" \
-  LOGNAME="${LOGNAME:-}" \
-  PATH="$PATH" \
-  SHELL="${SHELL:-/bin/zsh}" \
-  TERM="${TERM:-dumb}" \
-  LANG="${LANG:-en_US.UTF-8}" \
-  TMPDIR="${TMPDIR:-/tmp}" \
-  ${UV_SYSTEM_CERTS:+UV_SYSTEM_CERTS="$UV_SYSTEM_CERTS"} \
+base_env=(
+  HOME="$HOME"
+  USER="${USER:-}"
+  LOGNAME="${LOGNAME:-}"
+  PATH="$PATH"
+  SHELL="${SHELL:-/bin/zsh}"
+  TERM="${TERM:-dumb}"
+  LANG="${LANG:-en_US.UTF-8}"
+  TMPDIR="${TMPDIR:-/tmp}"
+)
+[[ -n ${UV_SYSTEM_CERTS:-} ]] && base_env+=(UV_SYSTEM_CERTS="$UV_SYSTEM_CERTS")
+
+if [[ $harness == qwen ]]; then
+  # Qwen Code (D-062): same turf, branch and env allowlist. Window, timeouts, telemetry and
+  # the allow/deny rules live in config/qwen-code/settings.json, loaded as system settings so
+  # a turf's own .qwen/ can't loosen them. auto-edit, never yolo: unlisted shell is declined.
+  qwen_allow=()
+  for tool in "${ALLOWED_TOOLS[@]}"; do
+    case $tool in
+      Read|Edit|Write|Glob|Grep) ;;                       # covered by settings.json
+      # Headless Qwen Code only registers its shell tool when it is allowed by its real
+      # name; Bash(...) rules approve calls but leave the model with no shell at all.
+      Bash\(*) cmd=${tool#Bash(}; cmd=${cmd%)}; qwen_allow+=("run_shell_command(${cmd%\*})") ;;
+      *) qwen_allow+=("$tool") ;;
+    esac
+  done
+  qwen_args=(--auth-type openai --model "$model" --output-format json --approval-mode auto-edit)
+  (( ${#qwen_allow[@]} )) && qwen_args+=(--allowed-tools "${qwen_allow[@]}")
+  [[ -n ${QWEN_CAPO_ADD_DIR:-} ]] && qwen_args+=(--include-directories "$QWEN_CAPO_ADD_DIR")
+  [[ -n ${QWEN_CAPO_WALL:-} ]] && qwen_args+=(--max-wall-time "$QWEN_CAPO_WALL")
+  env -i "${base_env[@]}" \
+    OPENAI_BASE_URL="$ollama_url/v1" \
+    OPENAI_API_KEY=ollama \
+    OPENAI_MODEL="$model" \
+    QWEN_CODE_SYSTEM_SETTINGS_PATH="$repo/config/qwen-code/settings.json" \
+    QWEN_USAGE_STATISTICS_ENABLED=0 \
+    QWEN_STREAM_MAX_LIFETIME_MS=3600000 \
+    qwen "$contract" "${qwen_args[@]}" \
+  | python3 -c 'import json,sys
+out = sys.stdin.read()
+try:
+    d = json.loads(out)
+except ValueError:
+    sys.stdout.write(out); sys.exit()
+if isinstance(d, list):  # Qwen Code prints every event; keep the result, as Claude Code does
+    d = next((e for e in reversed(d) if e.get("type") == "result"), d[-1] if d else {})
+print(json.dumps(d))' \
+  | tee "$log_dir/$slug.json"
+  echo >&2
+  echo "qwen-capo: done. Review with: git -C \"$repo\" log --stat main..$branch" >&2
+  exit
+fi
+
+env -i "${base_env[@]}" \
   ANTHROPIC_BASE_URL="$ollama_url" \
   ANTHROPIC_AUTH_TOKEN=ollama \
   ANTHROPIC_API_KEY="" \

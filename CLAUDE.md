@@ -92,6 +92,7 @@ Hybrid, and a small version of Borgata's own model:
   scripts/qwen-capo.sh <job-slug> "<prompt>"     # or @path/to/prompt.md
   ```
 
+  `QWEN_CAPO_HARNESS=qwen` runs the hit on Qwen Code instead of Claude Code (D-062).
   It runs `qwen3.8:27b` through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
 - **Interactive Qwen session:** `scripts/claude-qwen.sh` runs Claude Code itself on Qwen, with every model alias and subagent mapped to it. Ollama serves one request at a time for this model, so subagents queue (D-060).
 - **Nothing from Qwen merges without review.** Claude reviews the job branch (`git log -p main..agent/<slug>`), runs tests, ruff and pyright, and fixes or re-delegates. Merging is Don's call.
