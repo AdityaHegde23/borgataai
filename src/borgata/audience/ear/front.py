@@ -27,7 +27,7 @@ _QWEN = re.compile(
     r"i (?:said|told|asked|talked|spoke|met|called)|did i|have i|my (?:wife|boss|team|mom|dad|"
     r"friend\w*|brother|sister|kids?)|"
     r"weather|news|scores?|search|look (?:it )?up|google|price\w*|near me|movies?|"
-    r"emails?|mails?|messages?|texts?|whatsapp|slack|teams|"
+    r"emails?|mails?|gmail|outlook|inbox|g-?chat|messages?|texts?|whatsapp|slack|teams|"
     r"how (?:much|many|long))\b",
     re.IGNORECASE,
 )

@@ -223,6 +223,8 @@ Capo continue its interrupted Claude Code session. Ollama is left alone and unlo
 | `borgata consigliere tick <racket> [--fallback]` | One Consigliere tick by hand |
 | `borgata underboss run [--once]` / `tick` | The engine loop / one Underboss agent tick |
 | `borgata audience run [--once]` | Jimmy's ear: listen, then one spoken answer |
+| `borgata jimmy google setup\|connect\|read` | Store Jimmy's Google client, allow it, and read mail, Chat, and calendar |
+| `borgata jimmy microsoft setup\|connect\|read` | Store Jimmy's Entra app, allow it, and read Outlook, Teams, and calendar |
 | `borgata pause\|resume <racket>` | Pause or resume one project |
 | `borgata lay-low [--now\|--off]` | Global pause; `--now` kills running hits |
 | `borgata bank status\|open\|close` | Check or override the Claude budget |

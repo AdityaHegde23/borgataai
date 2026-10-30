@@ -114,3 +114,13 @@ Jimmy's audit trail, kept apart from the family's (`docs/DECISIONS.md`). D-051 t
 **Open for Don:** whether the front rule should be stricter or looser.
 
 **Undo:** set all three slots back to the defaults (`parakeet`, `qwen`, `kokoro`); remove `audience/backends.py`, `ear/lfm.py`, `ear/front.py` and the `lfm` extra.
+
+### J-005 · 2026-10-29 · Gmail, Chat, and Calendar
+**Decision:** Jimmy reaches Don's Google account with one OAuth client. The client id, client secret, and refresh token live in the Keychain (`google_client_id`, `google_client_secret`, `google_refresh_token`). The grant is `gmail.modify`, `calendar.events`, `chat.messages`, `chat.spaces.readonly`, and the email identity scope, so a later send, post, or reminder does not need a second consent. Audience tools are `mail_search`, `mail_send`, `chat_recent`, `chat_send`, `calendar_upcoming`, and `calendar_add`. They run only while an Audience question is open, four calls a turn, and a failed call counts. Outgoing text is scanned before it leaves. The ledger records the kind and the count. `borgata jimmy google setup`, `connect`, and `read` are how Don connects and checks. The read command is the check; it does not send.
+**Why:** Don wants Jimmy to see mail, Chat, and the calendar, and later to add a reminder or send. The token is stored once.
+**Undo:** remove `audience/google.py`, the six tools, and the three Keychain accounts.
+
+### J-006 · 2026-10-29 · Outlook, Teams, and Outlook calendar
+**Decision:** Jimmy reaches Don's Microsoft account with one Entra public client. The application id, optional client secret, tenant, and refresh token live in the Keychain (`microsoft_client_id`, `microsoft_client_secret`, `microsoft_tenant`, `microsoft_refresh_token`). The delegated grant is `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, and `Chat.ReadWrite`, plus the sign-in scopes, so a later send, post, or reminder does not need a second consent. `Chat.ReadWrite` is 1:1 and group chats. Channel history stays out. The same six Audience tools read whichever account is connected and label the lines. A write names `outlook` or stays on Google. They run only while an Audience question is open, four calls a turn, and a failed call counts. Outgoing text is scanned before it leaves. The ledger records the kind and the count. `borgata jimmy microsoft setup`, `connect`, and `read` are how Don connects and checks. The read command is the check; it does not send.
+**Why:** Don wants Outlook and Teams the same way as Gmail and Chat. The token is stored once, and the brain keeps one tool shape.
+**Undo:** remove `audience/microsoft.py`, the Microsoft branch of the six tools, and the four Keychain accounts.

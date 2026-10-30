@@ -26,6 +26,7 @@ class UnderbossContext:
     current_call_id: str = ""
     fallback: bool = False
     web_lookups: int = 0
+    google_calls: int = 0
     _dossier: DossierTools | None = None
     _notebook: DossierTools | None = None
 

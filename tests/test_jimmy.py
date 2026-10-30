@@ -299,6 +299,9 @@ def test_work_memory_and_the_world_always_go_to_qwen() -> None:
         "what time is it",
         "did I tell you about Sarah",
         "how many emails do I have",
+        "check my gmail",
+        "check my outlook",
+        "anything new on teams",
         "x" * 300,
     ):
         assert must_go_to_qwen(question), question

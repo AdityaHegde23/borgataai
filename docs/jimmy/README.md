@@ -31,6 +31,7 @@ Racket isolation holds: Jimmy reads the family only through the Underboss's tool
 ```
 wake ─ you ─ ear ─ queue ─ brain ─┬─ handoff ─ mouth
                                   ├─ tool: web_search
+                                  ├─ tool: mail, chat, calendar
                                   └─ tool: recall
 ```
 
@@ -115,6 +116,12 @@ uv sync --extra audience --extra memory --extra lfm   # Parakeet + Kokoro, Cogne
 # name every extra you want: uv sync removes the ones left out
 uv run borgata audience run        # the ear (launchd: audience)
 uv run borgata jimmy digest [--fallback]
+uv run borgata jimmy google setup client_secret.json
+uv run borgata jimmy google connect
+uv run borgata jimmy google read
+uv run borgata jimmy microsoft setup <application-id>
+uv run borgata jimmy microsoft connect
+uv run borgata jimmy microsoft read
 ```
 
 `[audience]` in `config/borgata.toml`: `name`, `followup_s`, `conversation_s`, `voice`, `ear`, `mouth`, `brain`, `lfm_model`, `lfm_voice`, `digest_hour`, `digest_wait_min`.
@@ -130,3 +137,5 @@ uv run borgata jimmy digest [--fallback]
 - **Mouth.** A normal reply is a sentence or two. A song, poem or story is spoken in full, up to 1600 characters.
 - **Mute.** Family key `audience_muted`, lay low, and `borgata stop` close the mic. A written answer still lands if the mic closes mid-turn. The ear writes the `audience_ear` heartbeat.
 - **The live world.** `web_search` and `web_read` are on the turn: four lookups (failures count), six steps, and secret scans before anything leaves the machine. Don's place comes from a cached public IP lookup; the IP itself is not stored.
+- **Google.** Gmail, Chat, and Calendar. The client and the refresh token are in the Keychain. The grant can send mail, post in Chat, and create an event. A turn may call these tools four times. What comes back is scanned, and the ledger stores the kind and the count.
+- **Microsoft.** Outlook mail, Teams chats, and the Outlook calendar. The Entra application id and the refresh token are in the Keychain. The grant can send mail, post in a chat, and create an event. It does not read team channel history. The same tools cover both accounts and label each line.
