@@ -7,3 +7,4 @@
 - [Decide, don't ask](decide-dont-ask.md) — take the recommended option and keep going; asking cost a lost day
 - [Local session rules](local-session-rules.md) — on the local model: queue subagents, one at a time (D-060)
 - [Ollama 500 on long hits](ollama-no-user-query-500.md) — context overflow; set CLAUDE_CODE_MAX_CONTEXT_TOKENS + prefix switches (D-060); one conversation at a time
+- [Qwen Code harness](qwen-code-harness.md) — overnight hits on Qwen Code; run_shell_command(...) rules; runner re-checks hits

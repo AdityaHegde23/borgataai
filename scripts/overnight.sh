@@ -20,11 +20,15 @@ set -uo pipefail
 night=2026-10-28
 until_hm=07:30
 push=1
+lanes=""
 while [[ $# -gt 0 ]]; do
   case $1 in
     --until) until_hm=$2; shift 2 ;;
     --no-push) push=0; shift ;;
-    *) echo "usage: $0 [--until HH:MM] [--no-push]" >&2; exit 2 ;;
+    # Restart mid-night: skip J0 and run these lanes in this order, e.g.
+    # --lanes "night-b:J16,J17 night-a:J3,J4"
+    --lanes) lanes=$2; shift 2 ;;
+    *) echo "usage: $0 [--until HH:MM] [--no-push] [--lanes 'slug:J1,J2 ...']" >&2; exit 2 ;;
   esac
 done
 
@@ -50,7 +54,11 @@ FOCUS="Work fast: every step is slow on this machine. Read only the files the ta
 and what they import directly; no surveys of the codebase. Make your first edit within 10 \
 steps. Commit as soon as one piece works and tests pass, then keep going; uncommitted work \
 is lost when the clock runs out. Never write that tests pass unless you ran them in this \
-session; the runner re-checks every hit."
+session; the runner re-checks every hit. Shell: you are already in the worktree, so run \
+plain commands (uv run pytest -q tests/test_x.py, git add -A, git commit -m \"...\"); no \
+git -C, no .venv/bin paths, no \$(...) or heredocs, and only tail, head, grep or wc after a \
+pipe. A declined command means that form is not allowed, not that the shell is off: retry \
+it in the plain form."
 
 replies="$shared/TASK-REPLIES.md"   # one section per hit, written by the hit; the runner adds its check
 CLOSE="## Before you stop (required)
@@ -227,13 +235,21 @@ main() {
   log "night $night starts; deadline $(date -r "$deadline" '+%a %H:%M')"
   caffeinate -i -m -w $$ &
   preflight
-  run_hit night-eval "$base" 120 J0 "$repo/$dir/prompts/J0.md"
+  [[ -z $lanes ]] && run_hit night-eval "$base" 120 J0 "$repo/$dir/prompts/J0.md"
   local from=$base
   git rev-parse -q --verify agent/night-eval >/dev/null && from=agent/night-eval
   local focus_a="Speed and voice: time to first sound, brain latency, turn-taking, how natural he sounds, conversation quality."
   local focus_b="Usefulness through the day: tasks, reminders, the Mac's own apps and data, proactive help, new capabilities."
-  tasks night-a "$from" J1 J2 J3 J4 J5 J6 J7 J8 J15
-  tasks night-b "$from" J9 J10 J11 J12 J13 J14 J16 J17 J18 J22 J23 J19 J20 J21 J24
+  if [[ -n $lanes ]]; then
+    local lane ids
+    for lane in $lanes; do
+      IFS=, read -ra ids <<<"${lane#*:}"
+      tasks "${lane%%:*}" "$from" "${ids[@]}"
+    done
+  else
+    tasks night-a "$from" J1 J2 J3 J4 J5 J6 J7 J8 J15
+    tasks night-b "$from" J9 J10 J11 J12 J13 J14 J16 J17 J18 J22 J23 J19 J20 J21 J24
+  fi
   local iter=1 a_on=1 b_on=1 dry_a=0 dry_b=0
   while time_left && (( a_on || b_on )); do
     (( a_on )) && { loop_once A night-a "$from" "$focus_a" "$iter" dry_a || a_on=0; }

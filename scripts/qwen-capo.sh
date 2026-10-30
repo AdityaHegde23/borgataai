@@ -68,6 +68,16 @@ ALLOWED_TOOLS=(
   "Bash(git diff*)"
   "Bash(git add*)"
   "Bash(git commit*)"
+  "Bash(git log*)"
+  "Bash(git show*)"
+  # Qwen Code checks every part of `a && b | c` against these rules; without the helpers
+  # models reach for (cd into the turf, trimming output), even `uv run pytest` was declined.
+  "Bash(cd*)"
+  "Bash(tail*)"
+  "Bash(head*)"
+  "Bash(grep*)"
+  "Bash(wc*)"
+  "Bash(echo*)"
 )
 if [[ -n ${QWEN_CAPO_ALLOW:-} ]]; then
   while IFS= read -r tool; do

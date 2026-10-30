@@ -365,7 +365,7 @@ def test_a_front_answer_with_a_secret_goes_to_qwen_instead(family: Family) -> No
 
 
 def test_his_voice_plays_faster_than_the_model_wrote_it() -> None:
-    import numpy as np
+    np = pytest.importorskip("numpy")  # the voice extra
 
     from borgata.audience.ear.lfm import quicker
 
