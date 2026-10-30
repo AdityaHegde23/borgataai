@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 3bfe5499-50f2-4d90-8f22-bc905bb0118c
-  modified: 2026-10-30T01:57:01.496Z
+  modified: 2026-10-30T07:33:42.695Z
 ---
 
 Since 2026-10-29 overnight hits run on Qwen Code (`QWEN_CAPO_HARNESS=qwen`, settings in
@@ -14,6 +14,9 @@ files and never wrote. Headless Qwen Code registers its shell tool only for rule
 `run_shell_command(<prefix>)`; `Bash(...)` rules leave the model with no shell (J1 then couldn't
 test or commit, and still wrote "all green" in the night log). The runner re-checks every hit and
 each hit writes a section in ../borgataai-turf/night/TASK-REPLIES.md.
+Qwen Code also checks every part of a compound command (`cd x && uv run pytest | tail`): the
+first Qwen night (2026-10-29, J0–J2) made 0 commits because cd/tail weren't allowed (D-063).
+Smoke-test a new rule set with the real command shapes before a long run.
 
 **Why:** a false self-report is worse than a timeout; Don reviews TASK-REPLIES.md in the morning.
 **How to apply:** when adding allowed shell commands for Qwen Code, use the real tool name; judge
