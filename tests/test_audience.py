@@ -557,6 +557,85 @@ def test_spoken_answer_is_capped(family: Family) -> None:
     assert row["spoken"] == "I don't have a clean answer yet."
 
 
+def test_an_answer_ends_the_turn_without_another_model_call(family: Family) -> None:
+    """J-007: a successful answer_audience ends the turn in code; the model is not called again."""
+    with transaction(family.db):
+        hit_id = hits_repo.create(
+            family.db, role="underboss", model="scripted", racket_id=None, job_id=None, crew="local"
+        )
+        hits_repo.claim_start(family.db, hit_id)
+    qid = enqueue(family.db, "what time is it")
+    model = Script(
+        call(
+            "answer_audience",
+            question_id=qid,
+            text="It is half past five.",
+            spoken="It's half past five.",
+            follow="low",
+        ),
+        call("end_tick", summary="answered"),
+    )
+    run_turn(family.db, family.settings, wire_registry(), hit_id, model=model)
+    row = family.db.execute("SELECT status FROM questions WHERE id = ?", (qid,)).fetchone()
+    assert row["status"] == "answered"
+    # the answer is the one model call; the trailing end_tick is never consumed
+    assert len(model.seen) == 1
+    actions = [r["action"] for r in family.db.execute("SELECT action FROM ledger").fetchall()]
+    assert "tool:end_tick" not in actions
+    assert "question_answered" in actions
+
+
+def test_a_tool_then_an_answer_ends_the_turn(
+    family: Family, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """J-007: searching first does not matter; the answer, not a later end_tick, closes the turn."""
+    monkeypatch.setattr("borgata.audience.memory.recall", lambda _settings, _query: "")
+    with transaction(family.db):
+        hit_id = hits_repo.create(
+            family.db, role="underboss", model="scripted", racket_id=None, job_id=None, crew="local"
+        )
+        hits_repo.claim_start(family.db, hit_id)
+    qid = enqueue(family.db, "do you know how I take coffee")
+    model = Script(
+        call("recall", query="coffee"),
+        call(
+            "answer_audience",
+            question_id=qid,
+            text="Black, one sugar.",
+            spoken="Black with a sugar.",
+            follow="low",
+        ),
+        call("end_tick", summary="answered"),
+    )
+    run_turn(family.db, family.settings, wire_registry(), hit_id, model=model)
+    row = family.db.execute("SELECT status FROM questions WHERE id = ?", (qid,)).fetchone()
+    assert row["status"] == "answered"
+    # recall, then the answer; the trailing end_tick is never consumed
+    assert len(model.seen) == 2
+    actions = [r["action"] for r in family.db.execute("SELECT action FROM ledger").fetchall()]
+    assert "tool:end_tick" not in actions
+
+
+def test_a_turn_that_never_answers_falls_back(family: Family) -> None:
+    """J-007: the model never answers, so the shell drops to the template fallback unchanged."""
+    from langchain_core.messages import AIMessage
+
+    from borgata.audience.turn.shell import SPOKEN_FALLBACK
+
+    with transaction(family.db):
+        hit_id = hits_repo.create(
+            family.db, role="underboss", model="scripted", racket_id=None, job_id=None, crew="local"
+        )
+        hits_repo.claim_start(family.db, hit_id)
+    qid = enqueue(family.db, "what movies are playing near me")
+    # two turns without a tool call: the shell switches to the fallback (D-054's template path).
+    model = Script(AIMessage(""), AIMessage(""))
+    run_turn(family.db, family.settings, wire_registry(), hit_id, model=model)
+    row = family.db.execute("SELECT status, spoken FROM questions WHERE id = ?", (qid,)).fetchone()
+    assert row["status"] == "answered"
+    assert row["spoken"] == SPOKEN_FALLBACK
+
+
 def test_parakeet_and_kokoro_import() -> None:
     pytest.importorskip("silicon_asr")
     pytest.importorskip("kokoro_mlx")
