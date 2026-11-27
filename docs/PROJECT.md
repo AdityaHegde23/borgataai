@@ -713,6 +713,7 @@ The Underboss engine evaluates these rules every tick. The Underboss agent only 
 - **Wording:** a fired P1 waits at most `p1_word_s` (30 s) for the agent's words, then the template goes out (D-016).
 - **Channels:** Wire plugins. Default iMessage via `osascript`; optional FaceTime Audio ring for the "wake me" subset (Lookout, DB, Omertà).
 - **Dedupe:** same `dedupe_key` suppressed for 6 h (configurable).
+- **Failed sends:** a P1 whose wire failed is retried, never dropped, after 5, 10, 20 … minutes (`wire.retry_minutes`, doubling, capped at the dedupe window), so a dead channel doesn't re-fire and re-word it every loop (D-064).
 - **Fallback:** if the primary channel fails, retry, then use the next channel (e.g. `ntfy`). The Lookout uses its own minimal sender so it doesn't depend on the Underboss.
 - Everything that isn't P1 goes to the Books only.
 
@@ -739,7 +740,7 @@ Don adds rackets; Borgata never picks up a folder on its own.
 
 ### 8.9 Underboss agent tick
 
-The engine wakes the agent: each morning (Morning Word), when a kick-up is `blocked`, `risk`, `sitdown_required` or urgency `high`, after a P1 fires (to word it), when Don asks a question on the Books (`questions.channel = 'books'`), and every 4 h otherwise. An open Audience question is not one of these; it takes its own turn (§8.10) and does not reset this schedule. Same guarded-shell pattern as the Consigliere (§8.2): `muster → agent ⇄ guarded tools → wrap_up`, with checkpoints in `data/checkpoints.db` under `thread_id = "underboss"`.
+The engine wakes the agent: each morning (Morning Word), when a kick-up is `blocked`, `risk`, `sitdown_required` or urgency `high`, after a P1 fires (to word it), when Don asks a question on the Books (`questions.channel = 'books'`), and every 4 h otherwise. An open Audience question is not one of these; it takes its own turn (§8.10) and does not reset this schedule. On a shared agent lane, a tick with no P1 to word waits while a woken Consigliere on the same crew is waiting (e.g. Don just added a job); its reasons hold for the next loop (D-065). Same guarded-shell pattern as the Consigliere (§8.2): `muster → agent ⇄ guarded tools → wrap_up`, with checkpoints in `data/checkpoints.db` under `thread_id = "underboss"`.
 
 | Tool | Does | Guard (enforced in code) |
 |---|---|---|

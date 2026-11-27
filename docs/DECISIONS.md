@@ -315,3 +315,13 @@ Moved to [`docs/jimmy/DECISIONS.md`](jimmy/DECISIONS.md), with Jimmy's later dec
 **Decision:** `scripts/qwen-capo.sh` also allows `cd`, `tail`, `head`, `grep`, `wc`, `echo`, `git log` and `git show`, and the overnight focus preamble tells hits to run plain commands from the worktree (no `git -C`, `.venv/bin`, `$(...)` or heredocs). `scripts/overnight.sh --lanes "slug:J1,J2 ..."` restarts a night mid-way without J0.
 **Why:** the first Qwen Code night (J0–J2, five hours) made no commits. Qwen Code checks every part of `cd <turf> && uv run pytest ... | tail -40` against the allow rules, so the hits' test runs were all declined, and without tests they never committed. A smoke hit with the same command shapes then ran pytest and committed with no denials.
 **Undo:** drop the helper rules; hits lose their test runs again.
+
+### D-064 · 2026-11-26 · A failed P1 wire backs off
+**Decision:** the engine retries a P1 whose last wire failed after `wire.retry_minutes` (5), then 10, 20, … minutes, capped at `wire.dedupe_hours`. Failures count from the key's last successful send. Retries never stop; a later success resets the wait.
+**Why:** with no working channel, `_p1` re-queued the alert on every loop because only a *sent* wire counted. The family DB held 8,642 failed wires (7,466 for one sit-down), and each retry woke the Underboss agent to word it again (#103).
+**Undo:** drop `_backing_off` from `Engine._p1`.
+
+### D-065 · 2026-11-26 · A woken Consigliere goes before a routine Underboss tick
+**Decision:** `_wake_underboss` gives up the lane when a woken Consigliere on the same crew isn't ticking yet, unless the Underboss has a P1 to word. Audience turns still go first. The deferred reasons hold, so the Underboss ticks on the next free loop.
+**Why:** with one local agent lane, a job Don added waited behind a routine Underboss tick and an Audience turn, about 2.5 minutes before its Consigliere even started (#104).
+**Undo:** drop the `_consigliere_waiting` check from `_wake_underboss`.

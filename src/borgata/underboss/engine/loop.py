@@ -42,7 +42,7 @@ from borgata.capo.dispatcher import (
     hit_dir_for,
 )
 from borgata.capo.runner import RUNNER_PID
-from borgata.config import Settings
+from borgata.config import Settings, WireConfig
 from borgata.db import chains, family, kickups, ledger, whispers
 from borgata.db import hits as hits_repo
 from borgata.db import jobs as jobs_repo
@@ -392,8 +392,10 @@ class Engine:
         with transaction(conn):
             for alert in alerts:
                 key = f"p1_pending:{alert.dedupe_key}"
-                if family.get(conn, key) is not None or _sent_since(
-                    conn, alert.dedupe_key, now - dedupe
+                if (
+                    family.get(conn, key) is not None
+                    or _sent_since(conn, alert.dedupe_key, now - dedupe)
+                    or _backing_off(conn, alert.dedupe_key, now, self.settings.wire)
                 ):
                     continue
                 family.put_json(conn, key, {**asdict(alert), "at": _iso(now)})
@@ -462,6 +464,10 @@ class Engine:
         if last is None or now - last > timedelta(hours=self.cfg.underboss_tick_h):
             reasons.append("schedule")
         if not reasons:
+            return
+        if "p1" not in reasons and _consigliere_waiting(conn, crew, running):
+            # A racket has news (e.g. Don just added a job): its Consigliere takes the shared
+            # lane first. Nothing is lost; these reasons still hold on the next loop.
             return
         model = (
             self.settings.crews.claude.api_model
@@ -795,6 +801,51 @@ def _sent_since(conn: sqlite3.Connection, dedupe_key: str, since: datetime) -> b
         (dedupe_key, _iso(since)),
     ).fetchone()
     return row is not None
+
+
+def _consigliere_waiting(conn: sqlite3.Connection, crew: str, running: list[Hit]) -> bool:
+    """A woken Consigliere on `crew` that isn't already ticking (#104)."""
+    busy = {h.racket_id for h in running if h.role == "consigliere"}
+    for racket in rackets_repo.list_all(conn):
+        if (
+            racket.blessed
+            and racket.status in ("active", "sitdown")
+            and racket.consigliere_crew == crew
+            and racket.id not in busy
+            and family.get(conn, f"consigliere_wake:{racket.id}") is not None
+        ):
+            return True
+    return False
+
+
+def retry_wait(failures: int, base_minutes: float, cap_hours: float) -> timedelta:
+    """How long a failed P1 waits before its next try: base, 2x, 4x … up to the cap (#103)."""
+    if failures <= 0:
+        return timedelta(0)
+    minutes = base_minutes * 2 ** min(failures - 1, 20)
+    return min(timedelta(minutes=minutes), timedelta(hours=cap_hours))
+
+
+def _backing_off(
+    conn: sqlite3.Connection, dedupe_key: str, now: datetime, wire: WireConfig
+) -> bool:
+    """A P1 whose last wire failed is retried, never dropped, but with a growing wait.
+
+    Without this a dead channel re-fired (and re-worded) the same alert every loop.
+    Failures are counted since the key's last successful send, within the dedupe window.
+    """
+    since = now - timedelta(hours=wire.dedupe_hours)
+    row = conn.execute(
+        "SELECT COUNT(*) AS n, MAX(created_at) AS last FROM wires "
+        "WHERE dedupe_key = ? AND status = 'failed' AND created_at >= ? AND created_at > "
+        "COALESCE((SELECT MAX(created_at) FROM wires "
+        "WHERE dedupe_key = ? AND status = 'sent'), '')",
+        (dedupe_key, _iso(since), dedupe_key),
+    ).fetchone()
+    last = _parse(row["last"]) if row and row["last"] else None
+    if last is None:
+        return False
+    return now - last < retry_wait(row["n"], wire.retry_minutes, wire.dedupe_hours)
 
 
 def _queued_at(conn: sqlite3.Connection, hit: Hit, now: datetime) -> datetime:

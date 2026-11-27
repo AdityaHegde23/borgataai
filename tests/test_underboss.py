@@ -21,7 +21,7 @@ from borgata.db import rackets as rackets_repo
 from borgata.db.tx import transaction
 from borgata.recruiter import enlist, survey
 from borgata.underboss.agent.runner import run_tick as underboss_tick
-from borgata.underboss.engine.loop import Engine
+from borgata.underboss.engine.loop import Engine, retry_wait
 from tests.conftest import Family, MakeRepo
 from tests.fakes import FakeChannel, Script, call, wire_registry
 
@@ -140,6 +140,28 @@ def test_duplicates_are_suppressed(family: Family) -> None:
     _engine(family, later).tick(family.db)
     _engine(family, later + timedelta(seconds=31)).tick(family.db)
     assert len(FakeChannel.sent) == 2  # the dedupe window ran out
+
+
+def test_retry_wait_doubles_up_to_the_dedupe_window() -> None:
+    waits = [retry_wait(n, 5, 6).total_seconds() / 60 for n in range(0, 9)]
+    assert waits == [0, 5, 10, 20, 40, 80, 160, 320, 360]
+
+
+def test_a_failing_wire_backs_off_instead_of_firing_every_loop(family: Family) -> None:
+    """#103: a dead channel re-fired the same P1 (and woke the agent) on every loop."""
+    _critical_failed_on_claude(family)
+    FakeChannel.works = False
+    start = datetime.now(UTC)
+    for seconds in range(0, 60 * 60, 30):  # an hour of 30-second engine loops
+        _engine(family, start + timedelta(seconds=seconds)).tick(family.db)
+    statuses = [r[0] for r in family.db.execute("SELECT status FROM wires ORDER BY created_at")]
+    assert statuses and set(statuses) == {"failed"}
+    assert len(statuses) <= 5  # tries at ~0, 5, 15, 35 min — not ~120
+    FakeChannel.works = True
+    later = start + timedelta(hours=2)
+    _engine(family, later).tick(family.db)
+    _engine(family, later + timedelta(seconds=31)).tick(family.db)
+    assert family.db.execute("SELECT COUNT(*) FROM wires WHERE status='sent'").fetchone()[0] == 1
 
 
 def test_the_agent_words_a_p1(family: Family) -> None:

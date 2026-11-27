@@ -112,6 +112,7 @@ class WireConfig(BaseModel):
     imessage_to: str = ""  # phone number or Apple ID email; empty -> iMessage fails cleanly
     ntfy_server: str = "https://ntfy.sh"
     dedupe_hours: float = 6.0
+    retry_minutes: float = 5.0  # first wait after a failed P1; doubles, capped at dedupe_hours
     send_timeout_s: float = 30.0
 
 
