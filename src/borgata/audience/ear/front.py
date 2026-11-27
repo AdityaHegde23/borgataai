@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
+from borgata.audience import checks
+
 # Topics, not question words: "who are you" is small talk, "who did I meet" is memory.
 # Work, memory, people in Don's life, the outside world, and time go to Qwen, which has the
 # tools and the memory for them.
@@ -52,10 +54,13 @@ def decide(
     """Ask LFM only when the rule allows it. Any doubt goes to Qwen.
 
     `rule=False` is Don's "LFM answers everything": LFM still hands off when it calls
-    ask_jimmy, fails, or runs long, but no topic is kept from it.
+    ask_jimmy, fails, runs long, or the reply fails `checks` (an echo, a "Don:" label,
+    calling Don Jimmy), and live facts (weather, news, scores) always go to Qwen.
     """
     if rule and must_go_to_qwen(question):
         return FrontReply("escalate", question, 0.0, "rule")
+    if checks.needs_live_facts(question):  # LFM has no tools: it could only make them up
+        return FrontReply("escalate", question, 0.0, "live")
     started = time.perf_counter()
     try:
         kind, text = ask(question)
@@ -65,6 +70,9 @@ def decide(
     words = " ".join(text.split())
     if kind != "answer" or not words or len(words) > cap:
         return FrontReply("escalate", question, ms, "model")
+    problem = checks.front_reply_problem(question, words)
+    if problem:
+        return FrontReply("escalate", question, ms, problem)
     return FrontReply("answer", words, ms, "model")
 
 

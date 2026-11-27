@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from borgata import omerta_watch
 from borgata.agentshell import Tool
-from borgata.audience import google, microsoft
+from borgata.audience import checks, google, microsoft
 from borgata.clock import now_iso
 from borgata.db import ledger
 from borgata.db.tx import transaction
@@ -87,6 +87,16 @@ def answer_audience(ctx: UnderbossContext, a: AnswerAudience) -> str:
     guards.clean(ctx, a.spoken, "spoken", guards.SPOKEN_CAP)
     if not a.spoken.strip():
         raise guards.Refusal("spoken is empty")
+    if checks.answer_problem(a.text) or checks.answer_problem(a.spoken):
+        raise guards.Refusal(
+            "talk to Don as 'you' and give the answer itself, not notes about him "
+            "or what you plan to say"
+        )
+    if (checks.claims_write(a.text) or checks.claims_write(a.spoken)) and not _wrote(ctx):
+        raise guards.Refusal(
+            "you said it was noted, added or sent, but no tool did that this turn. "
+            "Call the tool first (a reminder is calendar_add), or tell Don you can't yet"
+        )
     with transaction(ctx.conn):
         ctx.conn.execute(
             "UPDATE questions SET answer = ?, spoken = ?, follow = ?, status = 'answered', "
@@ -95,6 +105,20 @@ def answer_audience(ctx: UnderbossContext, a: AnswerAudience) -> str:
         )
         ledger.write(ctx.conn, ctx.actor, "question_answered", detail={"id": a.question_id})
     return "answered"
+
+
+def _wrote(ctx: UnderbossContext) -> bool:
+    """Did a write tool succeed in this turn? Read from the ledger, since the turn started."""
+    actions = [f"tool:{name}" for name in sorted(checks.WRITE_TOOLS)]
+    marks = ",".join("?" * len(actions))
+    row = ctx.conn.execute(
+        f"SELECT 1 FROM ledger WHERE actor = ? AND action IN ({marks}) "
+        "AND json_extract(detail, '$.status') = 'ok' AND id > COALESCE(("
+        "SELECT MAX(id) FROM ledger WHERE action = 'audience_woken' "
+        "AND json_extract(detail, '$.hit') = ?), 0) LIMIT 1",
+        (ctx.actor, *actions, ctx.hit_id),
+    ).fetchone()
+    return row is not None
 
 
 class Recall(BaseModel):
