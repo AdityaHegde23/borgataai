@@ -158,8 +158,8 @@ and nothing exposed beyond `127.0.0.1`.
 ## Quick start
 
 **Requirements:** macOS · Python 3.12+ with [`uv`](https://docs.astral.sh/uv/) ·
-[Claude Code](https://claude.com/claude-code) (logged in) · [Ollama](https://ollama.com) with
-`qwen3.8:27b` · `git` · [`gitleaks`](https://github.com/gitleaks/gitleaks). Optional: `gh` for
+[Claude Code](https://claude.com/claude-code) (logged in) · [Ollama](https://ollama.com) 0.40+ with
+`qwen4:35b-a3b-nvfp4` · `git` · [`gitleaks`](https://github.com/gitleaks/gitleaks). Optional: `gh` for
 GitHub, or the Azure CLI with the devops extension for Azure DevOps.
 
 ```bash
@@ -284,10 +284,12 @@ match with the real historical change, interventions, wall time, tokens and spen
 - [**Qwen4-35B-A3B vs Qwen3.8-27B for local agentic coding**](docs/research/qwen4-35b-a3b-vs-qwen3.8-27b.md):
   dense to sparse MoE, Qwen Sparse Attention, the benchmark deltas that matter for a coding crew,
   and the A/B plan before switching the local crew.
+- [**Good, bad and ugly: Qwen3.8-27B vs Claude Code + Opus**](docs/research/model-usage-insights.md):
+  what ~1,750 real agent runs taught us about a local model and a frontier one.
 
 ## Roadmap
 
-- [ ] Evaluate Qwen4-35B-A3B as the local crew ([research note](docs/research/qwen4-35b-a3b-vs-qwen3.8-27b.md))
+- [x] Move the local crew to Qwen4-35B-A3B ([research note](docs/research/qwen4-35b-a3b-vs-qwen3.8-27b.md), [what we learned on Qwen3.8 and Opus](docs/research/model-usage-insights.md))
 - [ ] Benchmark: a proper case set and an external baseline (#56)
 - [ ] CI on GitHub Actions: tests, ruff, pyright, gitleaks (#54)
 - [ ] Per-role Ollama Modelfiles (#52) and family-wide named subagents (#51)

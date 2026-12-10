@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B vs Qwen3.8-27B for Borgata's local crew
 
-*Research note, 2026-12-10. Status: **evaluating, not switched.** The local crew still runs `qwen3.8:27b`.*
+*Research note, 2026-12-10. Status: **switched** (D-066) to `qwen4:35b-a3b-nvfp4` at a 64k window; `qwen3.8:27b` stays installed as the fallback. What we learned on the old model: [model-usage-insights.md](model-usage-insights.md).*
 
 Borgata's local crew runs Claude Code headless against Ollama for long, tool-heavy coding hits on
 one Apple Silicon Mac. Qwen4-35B-A3B came out on 2026-12-04. This note collects what is known

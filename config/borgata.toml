@@ -23,9 +23,9 @@ raw_max_lines = 200                # read_raw window
 search_limit = 8
 
 [crews.local]                      # Capo hits on Qwen through Ollama's Anthropic endpoint
-model = "qwen3.8:27b"
+model = "qwen4:35b-a3b-nvfp4"            # Qwen4-35B-A3B, MLX build (D-066); qwen3.8:27b is the fallback
 ollama_url = "http://localhost:11434"
-num_ctx = 131072                   # = Ollama's OLLAMA_CONTEXT_LENGTH; a mismatch reloads the model (D-060)
+num_ctx = 65536                    # = Ollama's OLLAMA_CONTEXT_LENGTH; a mismatch reloads the model (D-060, D-066)
 consigliere_think = true
 underboss_think = true            # Jimmy thinks; a step takes longer than a bare tool call
 
@@ -34,7 +34,7 @@ model = "opus"
 
 [engine]                           # Underboss engine (§9, docs/DECISIONS.md)
 tick_s = 10
-local_capo_lanes = 1               # one local Capo at a time (D-002); Ollama serves qwen3.8 one request at a time (D-060)
+local_capo_lanes = 1               # one local Capo at a time (D-002); Ollama serves one request at a time (D-060)
 claude_capo_lanes = 3
 local_agent_lanes = 1              # Consigliere/Underboss/Jimmy on the local crew, Ollama's second slot
 claude_agent_lanes = 2

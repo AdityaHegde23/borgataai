@@ -248,14 +248,15 @@ launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0
 
 With Homebrew, put the same keys in `~/Library/LaunchAgents/sh.brew.ollama.plist` (`EnvironmentVariables`) and restart with `launchctl kickstart -k gui/$(id -u)/sh.brew.ollama`: `brew services restart` rebuilds the plist and drops them.
 
-**Context and memory (D-060).** Every local Claude Code hit gets `CLAUDE_CODE_MAX_CONTEXT_TOKENS = num_ctx`. Claude Code assumes 200k for a model it doesn't know and never compacts; past `num_ctx` Ollama drops the oldest turns, the task with them, and Qwen's template then fails every retry with 500 "no user query found in messages". `qwen3.8:27b` is a hybrid (mostly linear-attention) model, so its context cache is small: q8_0 weights at 128k measure 32 GB, 100% GPU, on a 48 GB Mac. Ollama doesn't run parallel requests for this architecture, so local lanes beyond one Capo and one agent only queue inside Ollama.
+**Context and memory (D-060, D-066).** Every local Claude Code hit gets `CLAUDE_CODE_MAX_CONTEXT_TOKENS = num_ctx` (65,536 since D-066). Claude Code assumes 200k for a model it doesn't know and never compacts; past `num_ctx` Ollama drops the oldest turns, the task with them, and Qwen's template then fails every retry with 500 "no user query found in messages". On a 48 GB Mac Ollama gives the GPU 37.4 GiB; Qwen4-35B-A3B's MLX build (~36 GB) fits only with a 64k window, which is why D-066 halved it. The fallback `qwen3.8:27b` is a hybrid (mostly linear-attention) model with a small context cache (q8_0 at 128k measured 32 GB). Ollama doesn't run parallel requests for this architecture, so local lanes beyond one Capo and one agent only queue inside Ollama.
 
 ### 6.3 Models
 
 | Purpose | Model | Notes |
 |---|---|---|
-| Local crew: Capo, Consigliere, Underboss agent | `qwen3.8:27b` (installed; 27.8B hybrid attention, the **MLX build** (`qwen3.8:27b-mlx`, nvfp4) since D-061 — `-q4_K_M` and `-q8_0` kept — tools + thinking, 262k context) | One model for every local role; per-role Modelfiles set `num_ctx` and temperature |
-| Benchmark alternatives (optional) | `qwen3-coder:30b`, `qwen3:30b-a3b` | MoE; compare on the replay benchmark (§18) |
+| Local crew: Capo, Consigliere, Underboss agent | `qwen4:35b-a3b-nvfp4` since D-066 (Qwen4-35B-A3B, MoE with ~3B active parameters, MLX build, tools + thinking, run at a 64k window) | One model for every local role; per-role Modelfiles set `num_ctx` and temperature |
+| Local fallback | `qwen3.8:27b` (MLX build since D-061; `-q4_K_M` and `-q8_0` kept) | Undo for D-066; see the research notes in `docs/research/` |
+| Benchmark alternatives (optional) | `qwen3.8:27b`, `qwen3-coder:30b` | Compare on the replay benchmark (§18) |
 | Embeddings (old jobs) | `nomic-embed-text` | Phase 7 |
 
 Per-role Modelfile variants live in `config/modelfiles/`: `borgata-capo`, `borgata-consigliere`, `borgata-underboss`. Each bakes in `num_ctx`, temperature, and a minimal system prompt.
@@ -1063,7 +1064,7 @@ Any racket with a history of completed jobs provides ground truth.
    - Paperclip baseline (optional).
    - Borgata (Consigliere + vetting + old jobs), escalation on.
    - Consigliere on local vs Claude crew.
-   - Model variants: `qwen3.8:27b` vs optional MoE alternatives.
+   - Model variants: `qwen4:35b-a3b-nvfp4` vs `qwen3.8:27b` (D-066).
 
 Output: `bench/reports/<date>.md` with a table per job and totals.
 

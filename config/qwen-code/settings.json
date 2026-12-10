@@ -19,7 +19,7 @@
     "generationConfig": {
       "timeout": 1800000,
       "streamIdleTimeoutMs": 1800000,
-      "contextWindowSize": 131072
+      "contextWindowSize": 65536
     }
   },
   "permissions": {

@@ -35,3 +35,15 @@ hits in the Books (2026-09-24 to 2026-12-10), the overnight runs and the inciden
   bounded ticks rather than long transcripts, which should limit the damage. The overnight-style
   long Capo hit is the case to watch.
 - Keep `qwen3.8:27b` installed as the fallback.
+
+## First numbers on Qwen4-35B-A3B (2026-12-10)
+
+| | Qwen3.8-27B (MLX) | Qwen4-35B-A3B (MLX, 64k) |
+|---|---|---|
+| Prefill at an 18.6k prompt | 400 tok/s | 477 tok/s |
+| Decode at an 18.6k prompt | 29.6 tok/s | 64.7 tok/s |
+| Phase 1 acceptance Capo hit | 12 min | **50 s** |
+| GPU memory | 18 GB | 24 GB (+ lookup table in RAM) |
+| First request after loading | seconds | ~5 min (warm-up) |
+
+One small job is not a verdict: long overnight hits are the real test (D-066).
