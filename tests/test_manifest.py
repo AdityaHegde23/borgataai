@@ -33,9 +33,9 @@ def test_spec_example_manifest_parses(tmp_path: Path) -> None:
     doc = EXAMPLE.read_text()
     example = doc.split("### 7.1 Racket spec")[1].split("```yaml\n", 1)[1].split("```", 1)[0]
     m = load_manifest(_write(tmp_path, example))
-    assert m.id == "de-pipelines" and m.trade == "adf_dacpac" and m.front == "azure_devops"
+    assert m.id == "de-pipelines" and m.trade == "data_pipelines" and m.front == "azure_devops"
     assert m.deadline == date(2026, 12, 31)
-    assert [v.name for v in m.vetting] == ["dacpac_build", "adf_validate"]
+    assert [v.name for v in m.vetting] == ["dbt_build", "sql_lint"]
     settings = m.settings_json()
     assert set(settings) == {"git", "vetting", "capo_tools", "limits", "old_jobs"}
     assert settings["limits"] == {

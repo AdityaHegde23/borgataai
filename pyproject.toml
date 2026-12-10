@@ -3,6 +3,7 @@ name = "borgata"
 version = "0.1.0"
 description = "Borgata — local multi-agent orchestration system"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2",
@@ -52,7 +53,7 @@ borgata = "borgata.cli:app"
 
 [project.entry-points."borgata.trades"]
 # Third-party trades register here, e.g.:
-# adf_dacpac = "some_package.trades:AdfDacpacTrade"
+# data_pipelines = "some_package.trades:DataPipelinesTrade"
 
 [project.entry-points."borgata.crews"]
 

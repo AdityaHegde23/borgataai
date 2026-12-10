@@ -18,3 +18,6 @@ __pycache__/
 
 # Rendered per machine by `borgata launchd render`
 launchd/*.plist
+
+# Claude Code working memory: local only
+.claude/memory/

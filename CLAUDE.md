@@ -2,7 +2,7 @@
 
 Borgata is a local multi-agent orchestration system run like a crime family: an **Underboss** (deterministic engine + an agent with its own dossier), one agentic **Consigliere** per **racket** (managed project), and **Capos** (Claude Code headless hits) on the local crew (`qwen3.8:27b`) or the Claude crew (`claude_model`, default Opus). **The full spec is `docs/PROJECT.md`**; its glossary (§20) maps every family term to its plain meaning. Read the relevant section before any architectural change, and update it in the same change when a decision moves.
 
-Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. an ADF + dacpac repo) appear only as labelled examples in docs and as plugins in code, never as assumptions in the core.
+Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. a dbt + SQL migrations repo) appear only as labelled examples in docs and as plugins in code, never as assumptions in the core.
 
 **Jimmy** (the Underboss's voice and Don's personal assistant, `src/borgata/audience/`) has his own spec, decisions and roadmap in `docs/jimmy/` and prompts in `config/jimmy/prompts/`. Keep his docs there, not in `PROJECT.md` / `DECISIONS.md`. Only `cli_audience`, `agent_mcp` and `books/routes/jimmy` may import him.
 
@@ -105,7 +105,7 @@ Hybrid, and a small version of Borgata's own model:
 
 ## Claude Code memory
 
-Auto-memory for this repo lives in `.claude/memory/` (set by `autoMemoryDirectory` in `.claude/settings.local.json`). Same rule as everywhere: no secrets in it.
+Auto-memory for this repo lives in `.claude/memory/` (set by `autoMemoryDirectory` in `.claude/settings.local.json`). It is git-ignored and stays on the machine, because the repo is public. Still no secrets in it.
 
 ## When unsure
 
