@@ -148,7 +148,7 @@ def test_ask_the_underboss_and_get_an_answer(family: Family) -> None:
     row = family.db.execute("SELECT id, status FROM questions").fetchone()
     assert row["status"] == "open"
     assert family.db.execute("SELECT value FROM family WHERE key='underboss_wake'").fetchone()
-    assert "Waiting for the Underboss" in client.get("/").text
+    assert "Waiting for Jimmy" in client.get("/").text
 
     with transaction(family.db):
         tick = hits_repo.create(

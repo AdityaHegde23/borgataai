@@ -23,6 +23,7 @@ def _home(request: Request, **extra: Any) -> dict[str, Any]:
             "family": queries.family_view(conn),
             "family_sitdowns": queries.family_sitdowns(conn),
             "questions": queries.questions(conn),
+            "ear": queries.audience_presence(conn),
             "rows": queries.board(conn),
             "trades": get_registry().names("trades"),
             "fronts": get_registry().names("fronts"),
@@ -158,6 +159,26 @@ def browse(request: Request, path: str = "") -> Response:
     return JSONResponse(folders.listing(path))
 
 
+@router.post("/family/audience")
+def audience_mute(
+    request: Request, muted: Annotated[str, Form()], next: Annotated[str, Form()] = "/"
+) -> Response:
+    if muted not in ("0", "1"):
+        raise actions.BooksError("muted is 0 or 1")
+    with db(request) as conn:
+        actions.set_audience_muted(conn, muted == "1")
+        if request.headers.get("HX-Request"):
+            return render(
+                request,
+                "_ear_live.html",
+                {
+                    "ear": queries.audience_presence(conn),
+                    "mute_next": "/jimmy" if next == "/jimmy" else "",
+                },
+            )
+    return back("/jimmy" if next == "/jimmy" else "/")
+
+
 @router.post("/ask")
 def ask(request: Request, question: Annotated[str, Form()]) -> Response:
     with db(request) as conn:
@@ -165,6 +186,12 @@ def ask(request: Request, question: Annotated[str, Form()]) -> Response:
         if request.headers.get("HX-Request"):
             return render(request, "_questions.html", {"questions": queries.questions(conn)})
     return back("/")
+
+
+@router.get("/fragments/audience", response_class=HTMLResponse)
+def audience_fragment(request: Request) -> Response:
+    with db(request) as conn:
+        return render(request, "_audience.html", {"ear": queries.audience_presence(conn)})
 
 
 @router.get("/fragments/questions", response_class=HTMLResponse)

@@ -68,10 +68,14 @@ def test_underboss_once_writes_a_heartbeat(settings: Settings) -> None:
 
 def test_launchd_render(settings: Settings) -> None:
     code, out = _run("launchd", "render")
-    assert code == 0 and out.count("wrote") == 4
+    assert code == 0 and out.count("wrote") == 6
     plist = plistlib.loads((settings.home / "launchd" / "com.borgata.underboss.plist").read_bytes())
     assert plist["ProgramArguments"][-2:] == ["underboss", "run"]
     assert plist["KeepAlive"] is True
     assert plist["EnvironmentVariables"]["BORGATA_HOME"] == str(settings.home)
     recruiter = launchd.plists(settings)["recruiter"]
     assert recruiter["StartCalendarInterval"] == {"Hour": 7, "Minute": 0}
+    digest = launchd.plists(settings)["jimmy-digest"]
+    assert digest["ProgramArguments"][-2:] == ["jimmy", "digest"]
+    assert digest["StartCalendarInterval"] == {"Hour": 3, "Minute": 30}
+    assert "KeepAlive" not in digest

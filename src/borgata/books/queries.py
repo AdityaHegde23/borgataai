@@ -38,11 +38,21 @@ class BoardRow:
 
 
 @dataclass(frozen=True)
+class AudiencePresence:
+    """What the Ask Jimmy panel shows. `phase` drives the orb. `brain` is who answers."""
+
+    phase: str
+    line: str
+    brain: str = ""
+
+
+@dataclass(frozen=True)
 class FamilyView:
     lying_low: bool
     bank_open: bool
     claude_spend_today: float
     morning_word: dict[str, Any] | None
+    audience_muted: bool
 
 
 @dataclass(frozen=True)
@@ -106,7 +116,67 @@ def family_view(conn: sqlite3.Connection) -> FamilyView:
         bank_open=state.bank_open(conn),
         claude_spend_today=float(spend),
         morning_word=word if isinstance(word, dict) and word.get("text") else None,
+        audience_muted=state.audience_muted(conn),
     )
+
+
+# The mic being open is one state. "follow" (no need to say his name) looks and reads
+# the same as "listening": one line, the same wave.
+_EAR_LINES = {
+    "listening": "Listening.",
+    "follow": "Listening.",
+    "hearing": "Heard you.",
+    "thinking": "Jimmy heard you.",
+    "speaking": "Jimmy is speaking.",
+    "trouble": "Speech recognition failed. The mic is still open.",
+}
+_SHOW_AS = {"follow": "listening"}
+# Listening heartbeats every pass. Hearing, thinking and speaking block the ear
+# (the speech model, then Qwen), so those phases stay on the Books much longer.
+_EAR_FRESH = {
+    "listening": timedelta(seconds=8),
+    "follow": timedelta(seconds=8),
+    "hearing": timedelta(minutes=3),
+    "thinking": timedelta(minutes=3),
+    "speaking": timedelta(minutes=2),
+    "trouble": timedelta(seconds=30),
+}
+
+
+_BRAINS = {"qwen": "Qwen", "lfm": "LFM → Qwen", "lfm_only": "LFM"}
+
+
+def audience_presence(conn: sqlite3.Connection, now: datetime | None = None) -> AudiencePresence:
+    """Mute, lay low and stop win. Otherwise the ear's last heartbeat, if it is fresh."""
+    now = now or datetime.now(UTC)
+    brain = _BRAINS.get(state.get(conn, "jimmy_brain") or "", "Qwen")
+    if state.get(conn, "stopped") == "1":
+        return AudiencePresence("closed", "The mic is closed.", brain)
+    if state.lying_low(conn):
+        return AudiencePresence("closed", "The mic is closed while the family is lying low.", brain)
+    if state.audience_muted(conn):
+        return AudiencePresence("muted", "The mic is muted.", brain)
+    raw = state.get_json(conn, state.AUDIENCE_EAR)
+    name = raw.get("phase") if isinstance(raw, dict) else None
+    phase = name if isinstance(name, str) else ""
+    heard = _parse(raw.get("at")) if isinstance(raw, dict) else None
+    window = _EAR_FRESH.get(phase, timedelta(seconds=8))
+    fresh = heard is not None and now - heard <= window
+    if fresh and phase in _EAR_LINES:
+        return AudiencePresence(_SHOW_AS.get(phase, phase), _EAR_LINES[phase], brain)
+    return AudiencePresence("quiet", "Jimmy isn't listening. Type here.", brain)
+
+
+def _parse(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        heard = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if heard.tzinfo is None:
+        heard = heard.replace(tzinfo=UTC)
+    return heard
 
 
 def board(conn: sqlite3.Connection) -> list[BoardRow]:
@@ -297,8 +367,8 @@ def family_sitdowns(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 def questions(conn: sqlite3.Connection, limit: int = 5) -> list[dict[str, Any]]:
     """Don's latest questions to the Underboss, newest first, with answers when ready."""
     rows = conn.execute(
-        "SELECT id, question, answer, status, answered_by, created_at, answered_at "
-        "FROM questions ORDER BY created_at DESC LIMIT ?",
+        "SELECT id, question, answer, spoken, status, answered_by, channel, created_at, "
+        "answered_at FROM questions ORDER BY created_at DESC LIMIT ?",
         (limit,),
     ).fetchall()
     return [dict(r) for r in rows]

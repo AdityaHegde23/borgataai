@@ -41,6 +41,7 @@ def test_local_crew_env_points_at_ollama_and_nothing_else() -> None:
         "ANTHROPIC_API_KEY": "",
         "CLAUDE_CODE_MODEL_CAPABILITIES": "-mid_conv_system",
         "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "off",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "131072",
     }
 
 
@@ -52,8 +53,16 @@ def test_local_crew_prefix_switches_are_constants_not_inherited() -> None:
     assert not set(PREFIX_STABLE_ENV) & set(ClaudeCrew().build_env(HOSTILE))
 
 
+def test_local_crew_tells_claude_code_the_real_window() -> None:
+    # Without it Claude Code assumes 200k, never compacts, and Ollama drops the task (D-060).
+    env = LocalOllamaCrew(LocalCrewSettings(num_ctx=32768)).build_env(HOSTILE)
+    assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "32768"
+    assert "CLAUDE_CODE_MAX_CONTEXT_TOKENS" not in ClaudeCrew().build_env(HOSTILE)
+
+
 def test_envs_only_contain_allowlisted_keys() -> None:
     local_extra = {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"}
+    local_extra |= {"CLAUDE_CODE_MAX_CONTEXT_TOKENS"}
     local_extra |= set(PREFIX_STABLE_ENV)
     source = {**HOSTILE, **{k: "v" for k in BASE_ALLOWLIST}}
     assert set(ClaudeCrew().build_env(source)) == set(BASE_ALLOWLIST)

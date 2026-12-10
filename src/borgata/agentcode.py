@@ -12,12 +12,14 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import structlog
 
+from borgata import observe
 from borgata.agent_mcp import END_FILE
 from borgata.config import Settings
 from borgata.plugins.protocols import Crew
@@ -74,6 +76,7 @@ def run(
         "project",
         "--no-session-persistence",
     ]
+    started = time.perf_counter()
     try:
         out = subprocess.run(
             argv,
@@ -105,6 +108,23 @@ def run(
     ok = out.returncode == 0 and not result.get("is_error")
     if not summary:
         summary = str(result.get("result") or "")[:500]
+    raw_usage = result.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
+    observe.record(
+        "chat",
+        (time.perf_counter() - started) * 1000,
+        **{
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": settings.crews.claude.model,
+            "gen_ai.provider.name": "anthropic",
+            "borgata.role": role,
+            "borgata.hit_id": hit_id,
+            "borgata.route": "claude_code",
+            "borgata.exit": out.returncode,
+            "gen_ai.usage.input_tokens": usage.get("input_tokens"),
+            "gen_ai.usage.output_tokens": usage.get("output_tokens"),
+        },
+    )
     log.info("agent_code_tick", role=role, hit=hit_id, ok=ok, turns=detail["turns"])
     return CodeResult(ok, summary, detail)
 

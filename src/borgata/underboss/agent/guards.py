@@ -13,6 +13,7 @@ MORNING_WORD_CAP = 4000
 P1_TEXT_CAP = 300
 QUESTION_CAP = 1000
 ANSWER_CAP = 3000
+SPOKEN_CAP = 1600  # a short reply, or a song or story he was asked to say
 MAX_BOOST_H = 24
 
 

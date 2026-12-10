@@ -90,6 +90,17 @@ def fmt_duration(seconds: float | None) -> str:
     return f"{s // 3600}h {s % 3600 // 60:02d}m"
 
 
+def fmt_ms(value: float | None) -> str:
+    """A stage time: '820 ms', '4.2 s', '1m 03s'."""
+    if value is None:
+        return "–"
+    if value < 1000:
+        return f"{value:.0f} ms"
+    if value < 60_000:
+        return f"{value / 1000:.1f} s"
+    return fmt_duration(value / 1000)
+
+
 def fmt_usd(value: float | None) -> str:
     return "–" if value is None else f"${value:.2f}"
 
@@ -162,6 +173,7 @@ _md = MarkdownIt("commonmark", {"html": False, "breaks": True})
 templates.env.filters.update(
     ts=fmt_ts,
     duration=fmt_duration,
+    ms=fmt_ms,
     usd=fmt_usd,
     bytes=fmt_bytes,
     web_url=web_url,
@@ -169,4 +181,13 @@ templates.env.filters.update(
     since=fmt_since,
     agent=fmt_agent_text,
 )
-templates.env.globals["asset_v"] = _asset_version()
+
+
+class _AssetVersion:
+    """Rendered as `?v=…`; read on every page so an edited file busts caches without a restart."""
+
+    def __str__(self) -> str:
+        return _asset_version()
+
+
+templates.env.globals["asset_v"] = _AssetVersion()

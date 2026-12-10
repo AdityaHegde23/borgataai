@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from borgata import omerta_watch
 from borgata.agentshell import Budget
 from borgata.config import Settings
-from borgata.dossier import UNDERBOSS, create_skeleton, dossier_dir
+from borgata.dossier import NOTEBOOK, UNDERBOSS, create_skeleton, dossier_dir
 from borgata.dossier.tools import DossierTools
 from borgata.embeddings import OllamaEmbedder
 from borgata.plugins.registry import Registry
@@ -25,7 +25,10 @@ class UnderbossContext:
     budget: Budget
     current_call_id: str = ""
     fallback: bool = False
+    web_lookups: int = 0
+    google_calls: int = 0
     _dossier: DossierTools | None = None
+    _notebook: DossierTools | None = None
 
     @property
     def actor(self) -> str:
@@ -46,3 +49,14 @@ class UnderbossContext:
                 self.conn, UNDERBOSS, path, self._scan, actor=ACTOR, embedder=embedder
             )
         return self._dossier
+
+    @property
+    def notebook(self) -> DossierTools:
+        """Jimmy's private notes. The scheduled family tick never asks for this."""
+        if self._notebook is None:
+            path = dossier_dir(self.settings.dossiers_root, NOTEBOOK)
+            create_skeleton(path, created_by=ACTOR)
+            self._notebook = DossierTools(
+                self.conn, NOTEBOOK, path, self._scan, actor=ACTOR, embedder=None
+            )
+        return self._notebook

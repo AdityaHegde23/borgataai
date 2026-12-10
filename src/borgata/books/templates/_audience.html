@@ -1,0 +1,16 @@
+<div id="audience" class="ear-status" data-phase="{{ ear.phase }}" data-line="{{ ear.line }}" data-brain="{{ ear.brain }}">
+  <div class="ear-orb-wrap" data-phase="{{ ear.phase }}" aria-hidden="true">
+    <span class="ear-ring"></span>
+    <div class="orb ear-orb" data-phase="{{ ear.phase }}"></div>
+    <span class="ear-wave"><i></i><i></i><i></i><i></i><i></i></span>
+  </div>
+  <div>
+    <strong>Ask Jimmy</strong>
+    <div class="ear-line">
+      {% if ear.phase == 'trouble' %}<span class="live-dot off"></span>
+      {% elif ear.phase == 'quiet' or ear.phase == 'closed' or ear.phase == 'muted' %}<span class="live-dot idle"></span>
+      {% else %}<span class="live-dot"></span>{% endif %}
+      {{ ear.line }}{% if ear.brain %} <span class="ear-brain">{{ ear.brain }}</span>{% endif %}
+    </div>
+  </div>
+</div>

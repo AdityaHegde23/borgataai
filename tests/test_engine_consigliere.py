@@ -214,3 +214,23 @@ def test_idle_racket_with_startable_work_gets_a_tick(family: Family) -> None:
     assert _engine(family, spawns, soon).tick(family.db).ticks == []  # not yet
     later = datetime.now(UTC) + timedelta(minutes=31)
     assert len(_engine(family, spawns, later).tick(family.db).ticks) == 1
+
+
+def test_dons_new_job_gets_the_local_lane_before_a_routine_underboss_tick(
+    family: Family,
+) -> None:
+    """#104: one local lane; Don's job waited behind the Underboss's routine tick."""
+    family.settings.engine.underboss_agent = True
+    family.settings.engine.underboss_crew = "local"
+    family.settings.engine.local_agent_lanes = 1
+    family.settings.engine.morning_hour = 24  # no Morning Word in this test
+    family_db.put(family.db, "consigliere_last_tick:demo", datetime.now(UTC).isoformat())
+    whispers.add(family.db, "job_added", racket_id="demo")
+    spawns = Spawns()
+    engine = _engine(family, spawns)
+    bosses: list[str] = []
+    engine.spawn_boss = lambda s, h: bosses.append(h) or 0
+    report = engine.tick(family.db)  # the Underboss is due on schedule too
+    assert len(report.ticks) == 1 and report.boss == []
+    hits_repo.finish(family.db, report.ticks[0], status="succeeded", exit_reason="done")
+    assert engine.tick(family.db).boss != []  # its turn comes next loop

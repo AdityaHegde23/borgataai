@@ -1,0 +1,44 @@
+{
+  "general": {
+    "enableAutoUpdate": false
+  },
+  "privacy": {
+    "usageStatisticsEnabled": false
+  },
+  "telemetry": {
+    "enabled": false
+  },
+  "context": {
+    "fileName": [
+      "CLAUDE.md",
+      "QWEN.md"
+    ],
+    "autoCompactThreshold": 0.8
+  },
+  "model": {
+    "generationConfig": {
+      "timeout": 1800000,
+      "streamIdleTimeoutMs": 1800000,
+      "contextWindowSize": 131072
+    }
+  },
+  "permissions": {
+    "allow": [
+      "Read",
+      "Edit"
+    ],
+    "deny": [
+      "Bash(git push *)",
+      "Bash(git merge *)",
+      "Bash(git rebase *)",
+      "Bash(git reset *)",
+      "Bash(git branch -D *)",
+      "Bash(gh *)",
+      "Bash(security *)",
+      "Read(~/.ssh/**)",
+      "Read(/.envrc)",
+      "Edit(/.envrc)"
+    ]
+  },
+  "$version": 4
+}

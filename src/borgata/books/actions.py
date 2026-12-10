@@ -456,6 +456,13 @@ def ask_underboss(conn: sqlite3.Connection, question: str) -> str:
     return qid
 
 
+def set_audience_muted(conn: sqlite3.Connection, muted: bool) -> None:
+    """Close or open Jimmy's mic. Lay low and `borgata stop` close it too."""
+    with transaction(conn):
+        family.put(conn, "audience_muted", "1" if muted else "0")
+        ledger.write(conn, ACTOR, "audience_muted" if muted else "audience_unmuted", detail={})
+
+
 def start_racket(conn: sqlite3.Connection, racket_id: str) -> None:
     """'Start now' on Add racket: bless it (Don's explicit choice), create the onboarding job
     and wake its Consigliere so it starts learning the racket right away."""

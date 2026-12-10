@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from borgata import omerta_watch, websearch
 from borgata.agentshell import Tool
 from borgata.clock import now_iso
 from borgata.db import family, ledger, whispers
@@ -19,6 +20,8 @@ from borgata.underboss.agent import guards
 from borgata.underboss.agent.context import UnderbossContext
 from borgata.underboss.agent.morning_word import MORNING_KEY
 from borgata.underboss.engine import control
+
+MAX_WEB_LOOKUPS = 4
 
 
 def _text(value: Any) -> str:
@@ -279,9 +282,13 @@ class AnswerDon(BaseModel):
 def answer_don(ctx: UnderbossContext, a: AnswerDon) -> str:
     """Answer one of Don's questions from the Books. Only what you can see: kick-ups, the
     Books' state and your dossier — never racket internals."""
-    row = ctx.conn.execute("SELECT status FROM questions WHERE id = ?", (a.question_id,)).fetchone()
+    row = ctx.conn.execute(
+        "SELECT status, channel FROM questions WHERE id = ?", (a.question_id,)
+    ).fetchone()
     if row is None:
         raise guards.Refusal(f"no question {a.question_id!r}")
+    if row["channel"] == "audience":
+        raise guards.Refusal("that question is an Audience; Jimmy answers it out loud")
     if row["status"] != "open":
         raise guards.Refusal("that question is already answered")
     guards.clean(ctx, a.text, "answer", guards.ANSWER_CAP)
@@ -293,6 +300,76 @@ def answer_don(ctx: UnderbossContext, a: AnswerDon) -> str:
         )
         ledger.write(ctx.conn, ctx.actor, "question_answered", detail={"id": a.question_id})
     return "answered"
+
+
+class WebQuery(BaseModel):
+    query: str = Field(max_length=300)
+
+
+class WebPage(BaseModel):
+    url: str = Field(max_length=2000)
+
+
+def _don_is_waiting(ctx: UnderbossContext) -> None:
+    """A scheduled tick must not send a query off the machine on its own."""
+    row = ctx.conn.execute(
+        "SELECT 1 FROM questions WHERE status = 'open' AND channel IN ('books', 'audience') LIMIT 1"
+    ).fetchone()
+    if row is None:
+        raise guards.Refusal("web search is only for a question Don just asked")
+    if ctx.web_lookups >= MAX_WEB_LOOKUPS:
+        raise guards.Refusal("enough looking; call answer_audience with what you have")
+
+
+def web_search(ctx: UnderbossContext, a: WebQuery) -> str:
+    """Look up the live world. The model calls this only when the family cannot answer."""
+    _don_is_waiting(ctx)
+    query = guards.clean(ctx, a.query.strip(), "search", 300)
+    if not query:
+        raise guards.Refusal("the search is empty")
+    # A failed search still counts. Otherwise the model retries until the step budget dies.
+    ctx.web_lookups += 1
+    try:
+        hits = websearch.search(query)
+    except websearch.WebSearchError as exc:
+        _searched(ctx, query, 0)
+        return str(exc)
+    kept = []
+    for hit in hits:
+        if omerta_watch.check(ctx.conn, hit["snippet"], actor=ctx.actor, where="web"):
+            continue
+        kept.append(hit)
+    _searched(ctx, query, len(kept))
+    return _text(kept or "no results")
+
+
+def web_read(ctx: UnderbossContext, a: WebPage) -> str:
+    """Read one public page when the snippets were not enough to answer Don."""
+    _don_is_waiting(ctx)
+    ctx.web_lookups += 1
+    try:
+        text = websearch.read_url(a.url.strip())
+    except websearch.WebSearchError as exc:
+        _read(ctx, a.url)
+        return str(exc)
+    guards.clean(ctx, text, "page", websearch.READ_CAP)
+    _read(ctx, a.url)
+    return text
+
+
+def _searched(ctx: UnderbossContext, query: str, results: int) -> None:
+    with transaction(ctx.conn):
+        ledger.write(
+            ctx.conn,
+            ctx.actor,
+            "web_searched",
+            detail={"hit": ctx.hit_id, "query": query[:300], "results": results},
+        )
+
+
+def _read(ctx: UnderbossContext, url: str) -> None:
+    with transaction(ctx.conn):
+        ledger.write(ctx.conn, ctx.actor, "web_read", detail={"hit": ctx.hit_id, "url": url[:300]})
 
 
 class EndTick(BaseModel):
@@ -325,6 +402,19 @@ ALL = [
     Tool("write_morning_word", "Publish today's Morning Word.", Text, write_morning_word),
     Tool("word_p1", "Word a P1 the engine is about to send.", WordP1, word_p1),
     Tool("answer_don", "Answer one of Don's questions from the Books.", AnswerDon, answer_don),
+    Tool(
+        "web_search",
+        "Search the live web. Use it only when Don asked and the answer depends on "
+        "the world right now (weather, news, scores, prices), not on the family or the notebook.",
+        WebQuery,
+        web_search,
+    ),
+    Tool(
+        "web_read",
+        "Read one https page from a web_search result, when the snippets were not enough.",
+        WebPage,
+        web_read,
+    ),
     Tool("end_tick", "Finish this tick.", EndTick, end_tick),
 ]
 BY_NAME = {t.name: t for t in ALL}

@@ -25,18 +25,18 @@ search_limit = 8
 [crews.local]                      # Capo hits on Qwen through Ollama's Anthropic endpoint
 model = "qwen3.8:27b"
 ollama_url = "http://localhost:11434"
-num_ctx = 65536                    # = Ollama's OLLAMA_CONTEXT_LENGTH; a mismatch reloads the model
+num_ctx = 131072                   # = Ollama's OLLAMA_CONTEXT_LENGTH; a mismatch reloads the model (D-060)
 consigliere_think = true
-underboss_think = false
+underboss_think = true            # Jimmy thinks; a step takes longer than a bare tool call
 
 [crews.claude]                     # Capo hits on Claude with Claude Code's own auth
 model = "opus"
 
 [engine]                           # Underboss engine (§9, docs/DECISIONS.md)
 tick_s = 10
-local_capo_lanes = 1               # one local Capo at a time (D-002)
+local_capo_lanes = 1               # one local Capo at a time (D-002); Ollama serves qwen3.8 one request at a time (D-060)
 claude_capo_lanes = 3
-local_agent_lanes = 1              # Consigliere/Underboss ticks on the local crew, alongside
+local_agent_lanes = 1              # Consigliere/Underboss/Jimmy on the local crew, Ollama's second slot
 claude_agent_lanes = 2
 stall_min = 10                     # no output and no turf change → kill
 starvation_h = 6
@@ -94,3 +94,15 @@ max_commits = 2000                 # per racket, per index run
 semantic = true                    # hybrid search with local embeddings (lexical if Ollama is down)
 embed_url = "http://localhost:11434"   # Ollama, local only
 embed_model = "nomic-embed-text"
+
+[audience]                         # Jimmy (docs/jimmy/). uv sync --extra audience
+name = "Jimmy"
+followup_s = 15
+conversation_s = 45
+voice = "am_michael"
+ear = "parakeet"                   # parakeet | lfm   (the Jimmy tab overrides these three)
+brain = "qwen"                     # qwen | lfm (LFM answers small talk, the rest goes to Qwen)
+mouth = "kokoro"                   # kokoro | lfm
+# repo@revision, pinned because it runs its own code. uv sync --extra audience --extra memory --extra lfm
+lfm_model = "LiquidAI/LFM3-Omni-2B@ce2458cbce4ad970f92032ed94e3d18d30b04f9c"
+digest_hour = 3                    # nightly digest at digest_hour:30

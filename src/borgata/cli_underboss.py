@@ -140,7 +140,7 @@ def launchd_uninstall() -> None:
 @app.command("stop")
 def stop_cmd() -> None:
     """Pause everything to free the laptop: no new work, running hits stopped (their jobs
-    resume on start), engine, Lookout and Books shut down. Ollama is left alone."""
+    resume on start), engine, Lookout, Audience and Books shut down. Ollama is left alone."""
     settings = _cli._settings()
     with _db(settings, any_version=True) as conn:  # works with migrations pending
         counts = control.stand_down(conn, settings)

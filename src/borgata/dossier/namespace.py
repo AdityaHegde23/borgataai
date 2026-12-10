@@ -14,6 +14,7 @@ from contextlib import contextmanager, nullcontext
 from borgata.db.tx import transaction
 
 UNDERBOSS = "underboss"
+NOTEBOOK = "notebook"
 
 _RACKET = re.compile(r"^racket:([a-z0-9][a-z0-9-]{0,63})$")
 
@@ -32,20 +33,20 @@ def racket_namespace(racket_id: str) -> str:
 
 
 def check_namespace(namespace: str) -> str:
-    if namespace != UNDERBOSS and _RACKET.match(namespace) is None:
+    if namespace not in (UNDERBOSS, NOTEBOOK) and _RACKET.match(namespace) is None:
         raise DossierError(f"bad dossier namespace: {namespace!r}")
     return namespace
 
 
 def racket_id_of(namespace: str) -> str | None:
-    """The racket id for 'racket:<id>', None for 'underboss'."""
+    """The racket id for 'racket:<id>', None for 'underboss' and 'notebook'."""
     match = _RACKET.match(check_namespace(namespace))
     return match.group(1) if match else None
 
 
 def folder_name(namespace: str) -> str:
     """The dossier folder name under dossiers_root for this namespace."""
-    return racket_id_of(namespace) or UNDERBOSS
+    return racket_id_of(namespace) or namespace
 
 
 def lint_family_key(namespace: str) -> str:

@@ -25,6 +25,7 @@ DAEMONS: dict[str, list[str]] = {
     "underboss": ["underboss", "run"],
     "lookout": ["lookout", "run"],
     "books": ["books", "serve"],
+    "audience": ["audience", "run"],
 }
 
 
@@ -114,14 +115,14 @@ def _pid_alive(pid: int | None) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        pass  # a root pid we cannot signal; the command line decides if it is ours
     out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
     return "borgata" in out.stdout  # a reused pid after a reboot isn't ours
 
 
 def _launchd_names(names: list[str]) -> list[str]:
-    # The daily Recruiter check pauses and resumes with everything else.
-    return [*names, "recruiter"] if set(names) == set(DAEMONS) else names
+    # The daily Recruiter check and Jimmy's nightly digest pause and resume with everything else.
+    return [*names, "recruiter", "jimmy-digest"] if set(names) == set(DAEMONS) else names
 
 
 def _launchctl(verb: str, name: str) -> bool:

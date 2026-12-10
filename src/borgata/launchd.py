@@ -39,8 +39,15 @@ def plists(settings: Settings) -> dict[str, dict[str, Any]]:
         "underboss": daemon("underboss", ["underboss", "run"], KeepAlive=True, RunAtLoad=True),
         "lookout": daemon("lookout", ["lookout", "run"], KeepAlive=True, RunAtLoad=True),
         "books": daemon("books", ["books", "serve"], KeepAlive=True, RunAtLoad=True),
+        "audience": daemon("audience", ["audience", "run"], KeepAlive=True, RunAtLoad=True),
         "recruiter": daemon(
             "recruiter", ["recruit"], StartCalendarInterval={"Hour": 7, "Minute": 0}
+        ),
+        # A Mac asleep at that hour runs it on wake (launchd coalesces missed calendar jobs).
+        "jimmy-digest": daemon(
+            "jimmy-digest",
+            ["jimmy", "digest"],
+            StartCalendarInterval={"Hour": settings.audience.digest_hour, "Minute": 30},
         ),
     }
 

@@ -287,3 +287,41 @@ Format: `D-NNN · date · area` then **Decision / Why / Undo**.
 **Decision:** the "Wait for me to merge" switch is replaced by an explicit choice, "Merging finished work: Wait for me to review and merge / Merge automatically into the work branch". Automatic merging requires a work branch, which can't be the base branch, `main` or `master` (refused with a message). When Don switches to automatic (or changes the work branch), tasks already waiting in Review that target the base branch are re-targeted to the work branch and merged there by `automerge.try_merge`, with all its refusals; tasks with their own target are left alone. When Borgata leaves a task for Don, it records why, and the review page says so.
 **Why:** Don turned the switch on expecting Borgata to merge, but on meant "wait"; and with no work branch set, everything targeted main, which Borgata never merges by itself.
 **Undo:** the `merging` field in `routes/racket.py`; `actions.apply_auto_merge`.
+
+### D-051 to D-058 · 2026-10-25 · Jimmy (the Audience)
+Moved to [`docs/jimmy/DECISIONS.md`](jimmy/DECISIONS.md), with Jimmy's later decisions (J-001 onward).
+
+### D-059 · 2026-10-28 · Two Ollama slots, sized to memory (superseded by D-060)
+**Decision:** Ollama runs `NUM_PARALLEL 2` with a 64k context and a `q8_0` KV cache (flash attention on), replacing §6.2's `NUM_PARALLEL 4` and `KEEP_ALIVE -1`; keep-alive is `10m` (Don's rule) and `OLLAMA_CONTEXT_LENGTH` is set to match `[crews.local] num_ctx`. The engine's local lanes (`local_capo_lanes + local_agent_lanes`) must not exceed `NUM_PARALLEL`. Claude Code dev sessions on Qwen (`scripts/claude-qwen.sh`) may run two subagents at once.
+**Why:** on 48 GB the GPU gets ~36 GB. Weights are ~17 GB and each 64k slot is ~16 GB at f16, ~8 GB at q8_0, so four slots never fit and two fit only with q8_0. More slots would spill to CPU and slow every hit. Estimate, to confirm with `ollama ps` (§19).
+**Undo:** `launchctl setenv OLLAMA_NUM_PARALLEL 1`, `local_agent_lanes = 0`.
+
+### D-060 · 2026-10-29 · Tell Claude Code the real window; Q8_0 at 128k, one slot
+**Decision:** every local Claude Code hit (the `local` crew, `scripts/qwen-capo.sh`, `scripts/claude-qwen.sh`) sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to `num_ctx`, and the scripts also set the prefix-stable switches the crew already used (#35). `num_ctx` and `OLLAMA_CONTEXT_LENGTH` go to 131072. The local model is `qwen3.8:27b` at Q8_0 (the old Q4_K_M stays as `qwen3.8:27b-q4_K_M`). Ollama runs one slot and one loaded model.
+**Why:** the 2026-10-28 overnight run got 0 commits. 11 of 15 hits died with Ollama 500 "no user query found in messages" after 21–52 steps, every one at 45–64k input tokens: Claude Code assumed a 200k window and never compacted, Ollama dropped the oldest turns (the task) to fit 64k, and Qwen's template refuses a conversation with no user query. The rest timed out: `qwen-capo.sh` lacked the prefix-stable switches, so each step re-read the whole prompt (1–2 min). D-059's two slots were wrong too: Ollama logs "model architecture does not currently support parallel requests" for qwen35, and the model's cache is far smaller than D-059 estimated (Q8_0 at 128k: 32 GB, 100% GPU).
+**Undo:** remove the variable from `crews/local_ollama.py` and the scripts; `num_ctx` back to 65536.
+
+### D-061 · 2026-10-29 · The local model is the MLX build of qwen3.8:27b
+**Decision:** `qwen3.8:27b` points at Ollama's MLX build (`qwen3.8:27b-mlx`, nvfp4, 18 GB); `-q4_K_M` and `-q8_0` stay installed. Overnight hits get 90 minutes (J0 120) and a fixed preamble: read only what the task names, first edit within 10 steps, commit each working piece.
+**Why:** with D-060's fix the rerun had no errors, but Q8_0 generated at 7–9 tok/s: J0 spent 90 minutes and J1 48 minutes reading files with no commit, and one compaction took 28 minutes (11.9k tokens). Measured on the M5 Pro, 48 GB, same prompt, thinking off: Q8_0 9.4 tok/s; Q4_K_M 25.2; MLX 40. At an 18.6k-token prompt: Q4_K_M 282 tok/s prefill and 17.5 generation, MLX 400 and 29.6. Claude Code on the MLX build calls tools and reuses Ollama's prompt cache (second call 3.2 s, 29k tokens cached). `-mtp-q4_K_M` is the same build as `-q4_K_M` (same ID).
+**Undo:** `ollama cp qwen3.8:27b-q4_K_M qwen3.8:27b` (or `-q8_0`); restore the limits and drop `FOCUS` in `scripts/overnight.sh`.
+
+### D-062 · 2026-10-29 · Overnight hits run on Qwen Code
+**Decision:** `scripts/qwen-capo.sh` takes `QWEN_CAPO_HARNESS=qwen` to run a hit on Qwen Code (`@qwen-code/qwen-code`, pinned 0.26.4) instead of Claude Code, and `scripts/overnight.sh` uses it. Same worktree, branch, `env -i` allowlist and Ollama model; Qwen Code talks to Ollama's OpenAI endpoint. Its settings are `config/qwen-code/settings.json`, loaded as system settings so a turf's `.qwen/` can't loosen them: the real 128k window, 30-minute request timeouts, no telemetry or auto-update, and deny rules for push, merge, rebase, reset, `gh`, `security`, `~/.ssh` and `.envrc`. Approval mode is `auto-edit` with an allowlist; never `yolo`. The runner now checks every hit itself (pytest, ruff) and keeps uncommitted work as a patch. Borgata's own crews stay on Claude Code.
+**Why:** on the MLX build (D-061), Claude Code hits still only read: J0 made 87 steps in 65 minutes and J1 34 steps in 48 minutes, all reads, and the focus preamble didn't change that. On the same J1, Qwen Code wrote its first file after 21 minutes. It couldn't test or commit because the harness passed shell rules as `Bash(...)`: headless Qwen Code then never registers its shell tool, even though those rules approve calls. It also wrote "all green" in the night log without running anything, which is why the runner verifies. With `run_shell_command(<prefix>)` rules a smoke test ran the test command and `git status`, was refused `pip install`, and reported that honestly.
+**Undo:** drop `QWEN_CAPO_HARNESS=qwen` from `scripts/overnight.sh`; `npm rm -g @qwen-code/qwen-code`.
+
+### D-063 · 2026-10-30 · Qwen Code shell rules cover compound commands
+**Decision:** `scripts/qwen-capo.sh` also allows `cd`, `tail`, `head`, `grep`, `wc`, `echo`, `git log` and `git show`, and the overnight focus preamble tells hits to run plain commands from the worktree (no `git -C`, `.venv/bin`, `$(...)` or heredocs). `scripts/overnight.sh --lanes "slug:J1,J2 ..."` restarts a night mid-way without J0.
+**Why:** the first Qwen Code night (J0–J2, five hours) made no commits. Qwen Code checks every part of `cd <turf> && uv run pytest ... | tail -40` against the allow rules, so the hits' test runs were all declined, and without tests they never committed. A smoke hit with the same command shapes then ran pytest and committed with no denials.
+**Undo:** drop the helper rules; hits lose their test runs again.
+
+### D-064 · 2026-11-26 · A failed P1 wire backs off
+**Decision:** the engine retries a P1 whose last wire failed after `wire.retry_minutes` (5), then 10, 20, … minutes, capped at `wire.dedupe_hours`. Failures count from the key's last successful send. Retries never stop; a later success resets the wait.
+**Why:** with no working channel, `_p1` re-queued the alert on every loop because only a *sent* wire counted. The family DB held 8,642 failed wires (7,466 for one sit-down), and each retry woke the Underboss agent to word it again (#103).
+**Undo:** drop `_backing_off` from `Engine._p1`.
+
+### D-065 · 2026-11-26 · A woken Consigliere goes before a routine Underboss tick
+**Decision:** `_wake_underboss` gives up the lane when a woken Consigliere on the same crew isn't ticking yet, unless the Underboss has a P1 to word. Audience turns still go first. The deferred reasons hold, so the Underboss ticks on the next free loop.
+**Why:** with one local agent lane, a job Don added waited behind a routine Underboss tick and an Audience turn, about 2.5 minutes before its Consigliere even started (#104).
+**Undo:** drop the `_consigliere_waiting` check from `_wake_underboss`.

@@ -33,6 +33,8 @@ from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError
 
+from borgata import observe
+
 log = structlog.get_logger(__name__)
 
 MAX_INVALID = 2
@@ -107,6 +109,8 @@ class ShellSpec:
     # Called after every tool call; non-empty text (e.g. Capo results that arrived meanwhile)
     # is appended to that tool's result, so a long tick sees news as it happens.
     news: Callable[[], str] | None = None
+    # A successful call to one of these ends the tick, like end_tick, with no extra model step.
+    final_tools: frozenset[str] = frozenset()
 
 
 def build_graph(
@@ -129,13 +133,28 @@ def build_graph(
             return {"ended": True, "end_summary": f"stopped: {reason}"}
         messages = list(state.get("messages") or [])
         assert model is not None
+        started = time.perf_counter()
         try:
             reply = model.invoke(messages)
         except Exception as exc:  # model down, timeout, bad response
+            observe.record(
+                "chat",
+                (time.perf_counter() - started) * 1000,
+                **{"gen_ai.operation.name": "chat", "error.type": type(exc).__name__},
+            )
             spec.ledger("agent_model_error", {"error": str(exc)[:300]})
             return {"mode": "fallback"}
         usage = getattr(reply, "usage_metadata", None) or {}
         spec.budget.used_tokens += int(usage.get("total_tokens") or 0)
+        observe.record(
+            "chat",
+            (time.perf_counter() - started) * 1000,
+            **{
+                "gen_ai.operation.name": "chat",
+                "gen_ai.usage.input_tokens": usage.get("input_tokens"),
+                "gen_ai.usage.output_tokens": usage.get("output_tokens"),
+            },
+        )
         calls, problems = _validate(reply, spec.tools)
         messages.append(reply)
         if problems:
@@ -158,6 +177,7 @@ def build_graph(
         spec.set_call_id(call["id"])
         tool = spec.tools[call["name"]]
         status = "ok"
+        started = time.perf_counter()
         try:
             text = tool.fn(spec.ctx, tool.args.model_validate(call["args"]))
         except GraphInterrupt:
@@ -167,6 +187,15 @@ def build_graph(
         except Exception as exc:  # a tool bug must not kill the tick
             log.exception("tool_failed", tool=tool.name)
             status, text = "error", f"error: {exc}"
+        observe.record(
+            "execute_tool",
+            (time.perf_counter() - started) * 1000,
+            **{
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": tool.name,
+                "borgata.tool.status": status,
+            },
+        )
         spec.budget.used_steps += 1
         spec.ledger(f"tool:{tool.name}", {"args": redact(call["args"]), "status": status})
         if spec.news is not None and tool.name != "end_tick":
@@ -179,6 +208,8 @@ def build_graph(
         out: TickState = {"messages": messages, "pending_calls": calls}
         if tool.name == "end_tick":
             out |= {"ended": True, "end_summary": str(call["args"].get("summary", ""))[:500]}
+        elif tool.name in spec.final_tools and status == "ok":
+            out |= {"ended": True, "end_summary": f"{tool.name}: {text}"[:500]}
         return out
 
     def fallback_node(state: TickState) -> TickState:
