@@ -5,16 +5,16 @@
 #
 # - Every model alias (opus, sonnet, haiku) and every subagent maps to the local model,
 #   so nothing in the session reaches a Claude model or a real API key.
-# - Ollama serves one request at a time for qwen3.8 (D-060), so subagents queue.
-# - QWEN_CAPO_CTX must equal Ollama's OLLAMA_CONTEXT_LENGTH (default 131072): Claude Code
+# - Ollama serves one request at a time for the local model (D-060), so subagents queue.
+# - QWEN_CAPO_CTX must equal Ollama's OLLAMA_CONTEXT_LENGTH (default 65536): Claude Code
 #   compacts before it, instead of Ollama silently dropping the oldest turns (D-060).
 #
-# Env overrides: QWEN_CAPO_MODEL (default qwen3.8:27b), OLLAMA_URL (default http://localhost:11434)
+# Env overrides: QWEN_CAPO_MODEL (default qwen4:35b-a3b-nvfp4), OLLAMA_URL (default http://localhost:11434)
 set -euo pipefail
 
-model=${QWEN_CAPO_MODEL:-qwen3.8:27b}
+model=${QWEN_CAPO_MODEL:-qwen4:35b-a3b-nvfp4}
 ollama_url=${OLLAMA_URL:-http://localhost:11434}
-ctx=${QWEN_CAPO_CTX:-131072}
+ctx=${QWEN_CAPO_CTX:-65536}
 
 command -v claude >/dev/null || { echo "claude-qwen: claude CLI not on PATH" >&2; exit 1; }
 curl -fsS "$ollama_url/api/tags" >/dev/null || { echo "claude-qwen: Ollama not reachable at $ollama_url" >&2; exit 1; }

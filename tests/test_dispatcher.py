@@ -36,7 +36,7 @@ def test_local_hit_is_recorded_end_to_end(family: Family) -> None:
         "succeeded",
         "capo",
         "local",
-        "qwen3.8:27b",
+        "qwen4:35b-a3b-nvfp4",
     )
     assert hit.session_id == "sess-123"
     assert (hit.input_tokens, hit.output_tokens) == (1110, 50)

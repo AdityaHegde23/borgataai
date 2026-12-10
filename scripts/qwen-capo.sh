@@ -13,11 +13,11 @@
 # - Writes the JSON result to ../<repo>-turf/logs/<job-slug>.json. Review the
 #   diff on the job branch before merging anything.
 #
-# Env overrides: QWEN_CAPO_MODEL (default qwen3.8:27b), OLLAMA_URL (default http://localhost:11434),
+# Env overrides: QWEN_CAPO_MODEL (default qwen4:35b-a3b-nvfp4), OLLAMA_URL (default http://localhost:11434),
 #   QWEN_CAPO_BASE (branch a new turf starts from; default HEAD),
 #   QWEN_CAPO_ALLOW (extra --allowedTools entries, one per line),
 #   QWEN_CAPO_ADD_DIR (one extra directory the hit may read and write),
-#   QWEN_CAPO_CTX (the model's context window = OLLAMA_CONTEXT_LENGTH; default 131072),
+#   QWEN_CAPO_CTX (the model's context window = OLLAMA_CONTEXT_LENGTH; default 65536),
 #   QWEN_CAPO_HARNESS (claude, the default, or qwen for Qwen Code; D-062),
 #   QWEN_CAPO_WALL (qwen only: Qwen Code's own --max-wall-time, e.g. 85m).
 set -euo pipefail
@@ -34,10 +34,10 @@ if [[ $prompt == @* ]]; then
   prompt=$(<"$prompt_file")
 fi
 
-model=${QWEN_CAPO_MODEL:-qwen3.8:27b}
+model=${QWEN_CAPO_MODEL:-qwen4:35b-a3b-nvfp4}
 ollama_url=${OLLAMA_URL:-http://localhost:11434}
 base=${QWEN_CAPO_BASE:-HEAD}
-ctx=${QWEN_CAPO_CTX:-131072}
+ctx=${QWEN_CAPO_CTX:-65536}
 harness=${QWEN_CAPO_HARNESS:-claude}
 [[ $harness == claude || $harness == qwen ]] || die "QWEN_CAPO_HARNESS must be claude or qwen"
 

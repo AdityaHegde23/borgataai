@@ -41,7 +41,7 @@ def test_local_crew_env_points_at_ollama_and_nothing_else() -> None:
         "ANTHROPIC_API_KEY": "",
         "CLAUDE_CODE_MODEL_CAPABILITIES": "-mid_conv_system",
         "CLAUDE_CODE_TOTAL_TOKENS_REMINDER": "off",
-        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "131072",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536",
     }
 
 

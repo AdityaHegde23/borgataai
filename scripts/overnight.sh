@@ -4,7 +4,7 @@
 # Usage: scripts/overnight.sh [--until HH:MM] [--no-push]
 #
 # 1. J0 (the eval harness) alone, on agent/night-eval.
-# 2. Two lanes, one after the other (Ollama serves one request at a time for qwen3.8, and
+# 2. Two lanes, one after the other (Ollama serves one request at a time for the local model, and
 #    two conversations sharing the slot would evict each other's prompt cache; D-060),
 #    each on its own branch built from night-eval: Lane A (agent/night-a) speed and voice,
 #    Lane B (agent/night-b) tasks, Mac apps and the day. Each lane runs its task list in

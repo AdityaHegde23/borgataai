@@ -36,11 +36,11 @@ class DossierSettings(BaseModel):
 
 
 class LocalCrewSettings(BaseModel):
-    model: str = "qwen3.8:27b"
+    model: str = "qwen4:35b-a3b-nvfp4"  # D-066
     ollama_url: str = "http://localhost:11434"
     # One context size for every caller, equal to Ollama's OLLAMA_CONTEXT_LENGTH: a request
     # with a different num_ctx makes Ollama reload the model (D-047).
-    num_ctx: int = 131072
+    num_ctx: int = 65536  # fits Qwen4-35B-A3B in a 48 GB Mac's GPU budget (D-066)
     consigliere_think: bool = True  # planning and contracts benefit from thinking
     underboss_think: bool = False  # on: Jimmy thinks before a tool call; off: the call only
 

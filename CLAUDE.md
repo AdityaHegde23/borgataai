@@ -1,6 +1,6 @@
 # CLAUDE.md — Borgata
 
-Borgata is a local multi-agent orchestration system run like a crime family: an **Underboss** (deterministic engine + an agent with its own dossier), one agentic **Consigliere** per **racket** (managed project), and **Capos** (Claude Code headless hits) on the local crew (`qwen3.8:27b`) or the Claude crew (`claude_model`, default Opus). **The full spec is `docs/PROJECT.md`**; its glossary (§20) maps every family term to its plain meaning. Read the relevant section before any architectural change, and update it in the same change when a decision moves.
+Borgata is a local multi-agent orchestration system run like a crime family: an **Underboss** (deterministic engine + an agent with its own dossier), one agentic **Consigliere** per **racket** (managed project), and **Capos** (Claude Code headless hits) on the local crew (`qwen4:35b-a3b-nvfp4`, D-066) or the Claude crew (`claude_model`, default Opus). **The full spec is `docs/PROJECT.md`**; its glossary (§20) maps every family term to its plain meaning. Read the relevant section before any architectural change, and update it in the same change when a decision moves.
 
 Borgata itself is generic. Concrete stacks, git hosts or rackets (e.g. a dbt + SQL migrations repo) appear only as labelled examples in docs and as plugins in code, never as assumptions in the core.
 
@@ -93,7 +93,7 @@ Hybrid, and a small version of Borgata's own model:
   ```
 
   `QWEN_CAPO_HARNESS=qwen` runs the hit on Qwen Code instead of Claude Code (D-062).
-  It runs `qwen3.8:27b` through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
+  It runs the local model (`qwen4:35b-a3b-nvfp4`) through Ollama on its own worktree (`../borgataai-turf/<job-slug>`, branch `agent/<job-slug>`), with an allowlisted environment and no `--dangerously-skip-permissions`. The result JSON goes to `../borgataai-turf/logs/`.
 - **Interactive Qwen session:** `scripts/claude-qwen.sh` runs Claude Code itself on Qwen, with every model alias and subagent mapped to it. Ollama serves one request at a time for this model, so subagents queue (D-060).
 - **Nothing from Qwen merges without review.** Claude reviews the job branch (`git log -p main..agent/<slug>`), runs tests, ruff and pyright, and fixes or re-delegates. Merging is Don's call.
 - Qwen prompts must be self-contained: name the files, the spec section, the acceptance check, and what not to touch.
