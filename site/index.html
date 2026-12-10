@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Borgata: an AI engineering crew that runs on your laptop</title>
+<meta name="description" content="Borgata runs a crew of coding agents across all your repositories. A local model does most of the work, Claude handles what matters, and plain code decides what is allowed. Nothing ships without you.">
+<meta property="og:title" content="Borgata">
+<meta property="og:description" content="An AI engineering crew that runs on your laptop, works through the night, and never ships without you.">
+<meta property="og:image" content="images/home.png">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#EEF2EA;      /* ledger paper */
+  --paper-deep:#E2E9DD;
+  --ink:#16243A;        /* navy ink */
+  --ink-soft:#4A5869;
+  --rule:#B9CADB;       /* ruled lines */
+  --margin:#C23B2E;     /* the red margin rule */
+  --gold:#8A6414;       /* from the logo's ring, darkened for text */
+  --gold-bright:#E9B949;
+  --line:1.75rem;
+  --sans:"Schibsted Grotesk",system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html{background:var(--paper);color:var(--ink);font:400 1.0625rem/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+body{margin:0}
+a{color:var(--gold);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{color:var(--ink)}
+:focus-visible{outline:3px solid var(--gold-bright);outline-offset:3px;border-radius:2px}
+img{max-width:100%;display:block}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.5rem}
+
+/* header */
+.top{display:flex;justify-content:space-between;align-items:center;padding:1.25rem 0}
+.brand{display:flex;gap:.6rem;align-items:center;font-weight:800;font-size:1.15rem;color:var(--ink);text-decoration:none;letter-spacing:-.01em}
+.brand img{width:30px;height:30px}
+.top nav{display:flex;gap:1.5rem;font-weight:500}
+.top nav a{color:var(--ink);text-decoration:none}
+.top nav a:hover{text-decoration:underline}
+
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:3.5rem;align-items:start;padding:3.5rem 0 5rem}
+h1{font-weight:800;font-size:clamp(2.6rem,5.4vw,4.4rem);line-height:1.02;letter-spacing:-.035em;margin:0 0 1.5rem;max-width:12ch}
+.lede{font-size:1.2rem;line-height:1.55;color:var(--ink-soft);max-width:36rem;margin:0 0 2rem}
+.ctas{display:flex;gap:1rem;flex-wrap:wrap}
+.btn{display:inline-block;padding:.85rem 1.35rem;font-weight:700;text-decoration:none;border:2px solid var(--ink);border-radius:6px}
+.btn.primary{background:var(--ink);color:var(--paper)}
+.btn.primary:hover{background:#0F1A2B;color:#fff}
+.btn.quiet{color:var(--ink)}
+.btn.quiet:hover{background:var(--paper-deep)}
+.local{margin-top:1.75rem;font-size:.95rem;color:var(--ink-soft)}
+
+/* the ledger page */
+.ledger{position:relative;background:
+   linear-gradient(to right,transparent 3.1rem,var(--margin) 3.1rem,var(--margin) calc(3.1rem + 1px),transparent calc(3.1rem + 1px)),
+   repeating-linear-gradient(to bottom,#F8FAF6 0,#F8FAF6 calc(var(--line) - 1px),var(--rule) calc(var(--line) - 1px),var(--rule) var(--line));
+  background-color:#F8FAF6;border:1px solid #CBD6C6;border-radius:4px;
+  box-shadow:0 1px 0 #D6DECF,0 18px 40px -24px rgba(22,36,58,.45);
+  padding:calc(var(--line)*1.5) 1.25rem var(--line) 0;font:400 .8rem/var(--line) var(--mono);color:var(--ink)}
+.ledger header{position:absolute;top:0;left:3.8rem;right:1.25rem;line-height:calc(var(--line)*1.5);font-family:var(--sans);font-weight:700;font-size:.9rem;display:flex;justify-content:space-between}
+.ledger header span{color:var(--ink-soft);font-weight:500}
+.ledger ol{list-style:none;margin:0;padding:0}
+.ledger li{display:grid;grid-template-columns:3.1rem 7.6rem minmax(0,1fr);white-space:nowrap}
+.ledger li time{color:var(--ink-soft);text-align:right;padding-right:.6rem}
+.ledger li b{font-weight:500;padding-left:.75rem;overflow:hidden;text-overflow:ellipsis}
+.ledger li span{overflow:hidden;text-overflow:ellipsis}
+.ledger .fail span{color:var(--margin)}
+.ledger .pass span{color:#2E6B3A}
+.ledger .you{font-weight:500}
+.ledger .you span{background:linear-gradient(transparent 55%,rgba(233,185,73,.45) 55%)}
+@media (prefers-reduced-motion:no-preference){
+  .ledger li{opacity:0;animation:write .35s ease-out forwards;animation-delay:calc(var(--i)*.28s + .3s)}
+  @keyframes write{from{opacity:0;clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0 0 0 0)}}
+}
+
+/* sections */
+section{padding:4.5rem 0;border-top:1px solid var(--rule)}
+h2{font-size:clamp(1.8rem,3.2vw,2.5rem);line-height:1.1;letter-spacing:-.025em;margin:0 0 1rem;font-weight:800;max-width:22ch}
+.intro{color:var(--ink-soft);max-width:40rem;margin:0 0 2.5rem;font-size:1.1rem}
+
+/* the family: a definition list on ruled lines */
+.family{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:3.5rem;margin:0}
+.family div{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:1rem;padding:1rem 0;border-bottom:1px solid var(--rule)}
+.family dt{font-weight:800}
+.family dt small{display:block;font-weight:500;color:var(--ink-soft);font-size:.85rem}
+.family dd{margin:0;color:var(--ink-soft)}
+
+/* the split */
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.split > div{padding:2rem}
+.split > div + div{background:var(--ink);color:var(--paper)}
+.split h3{margin:0 0 1rem;font-size:1.3rem;letter-spacing:-.01em}
+.split ul{margin:0;padding-left:1.1rem}
+.split li{margin:.55rem 0}
+.split > div + div li::marker{color:var(--gold-bright)}
+
+/* screens */
+.shot{border:1px solid #CBD6C6;border-radius:8px;overflow:hidden;box-shadow:0 24px 50px -30px rgba(22,36,58,.5);background:#fff}
+.screens{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25rem;margin-top:1.25rem}
+figure{margin:0}
+.screens .shot{aspect-ratio:4/3}
+.screens .shot img{width:100%;height:100%;object-fit:cover;object-position:top left}
+figcaption{font-size:.92rem;color:var(--ink-soft);margin-top:.6rem}
+.note{font-size:.85rem;color:var(--ink-soft);margin-top:1.25rem}
+
+/* numbers: a ruled table */
+.figures{width:100%;border-collapse:collapse;font-size:1.02rem}
+.figures th,.figures td{text-align:left;padding:.9rem 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.figures th{width:30%;font-weight:800;padding-right:2rem;font-variant-numeric:tabular-nums}
+.figures td{color:var(--ink-soft)}
+
+.research{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:3rem;align-items:start}
+.research ul{margin:0;padding-left:1.1rem;color:var(--ink-soft)}
+.research li{margin:.5rem 0}
+
+footer{border-top:1px solid var(--rule);padding:2.5rem 0 3.5rem;color:var(--ink-soft);font-size:.95rem;display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+
+@media (max-width:900px){
+  .hero,.research,.split,.family,.screens{grid-template-columns:minmax(0,1fr)}
+  .family div{grid-template-columns:7rem minmax(0,1fr)}
+  .figures th{width:38%;padding-right:1rem}
+  .top nav a:not(.gh){display:none}
+  .ledger li{grid-template-columns:3.1rem 6.4rem minmax(0,1fr);font-size:.72rem}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./"><img src="logo.svg" alt="">Borgata</a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#safety">Safety</a>
+      <a href="#engineering">Engineering</a>
+      <a class="gh" href="https://github.com/AdityaHegde23/borgataai">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>Your repos got work done while you slept.</h1>
+        <p class="lede">Borgata runs a crew of coding agents across all your repositories. They plan, code, test and open pull requests on a free local model, and call on Claude only when a job needs it. Plain code decides what they're allowed to do, and nothing ships until you merge it.</p>
+        <div class="ctas">
+          <a class="btn primary" href="https://github.com/AdityaHegde23/borgataai">View the source on GitHub</a>
+          <a class="btn quiet" href="https://github.com/AdityaHegde23/borgataai/blob/main/docs/PROJECT.md">Read the design spec</a>
+        </div>
+        <p class="local">Runs entirely on a Mac. Open source under the MIT license.</p>
+      </div>
+
+      <div class="ledger" role="img" aria-label="Ledger of one night's work: a job runs on the local model, fails tests, fixes itself, passes vetting and opens a pull request that waits for you; a critical job goes to Claude; the Morning Word is sent at 7 am.">
+        <header>The ledger <span>Tuesday night</span></header>
+        <ol aria-hidden="true">
+          <li style="--i:0"><time>22:41</time><b>tea-shop</b><span>Job #31 ready: “Filter the menu by price”</span></li>
+          <li style="--i:1"><time>22:42</time><b>consigliere</b><span>Contract written, crew: local</span></li>
+          <li style="--i:2"><time>22:43</time><b>capo</b><span>Hit started on qwen3.8:27b, own worktree</span></li>
+          <li style="--i:3" class="fail"><time>23:19</time><b>vetting</b><span>Failed: pytest, 2 tests</span></li>
+          <li style="--i:4"><time>23:20</time><b>capo</b><span>Same session, fixing with the error</span></li>
+          <li style="--i:5" class="pass"><time>23:51</time><b>vetting</b><span>Passed: tests, lint, Omertà, scope</span></li>
+          <li style="--i:6"><time>23:52</time><b>front</b><span>PR #18 opened on agent/job-31</span></li>
+          <li style="--i:7"><time>02:10</time><b>ledger-cli</b><span>Critical job, crew floor: Claude</span></li>
+          <li style="--i:8"><time>02:56</time><b>vetting</b><span>Passed. PR #7 opened</span></li>
+          <li style="--i:9"><time>04:30</time><b>consigliere</b><span>Asked you: keep the CSV format?</span></li>
+          <li style="--i:10"><time>07:00</time><b>underboss</b><span>Morning Word: 2 PRs, 1 question</span></li>
+          <li style="--i:11" class="you"><time>07:00</time><b>don</b><span>Waiting for you to merge</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <section id="how" aria-labelledby="how-h">
+      <h2 id="how-h">Run like a family, built like a system</h2>
+      <p class="intro">Every role has a memorable name and a plain job. Agents plan and write code. Deterministic code schedules, checks and enforces.</p>
+      <dl class="family">
+        <div><dt>Don<small>You</small></dt><dd>Add projects and tasks, answer questions, merge pull requests.</dd></div>
+        <div><dt>Underboss<small>Scheduler + Jimmy</small></dt><dd>Runs the queue, timeouts, retries and alerts. Jimmy, its voice, answers when you ask what got done.</dd></div>
+        <div><dt>Consigliere<small>One per project</small></dt><dd>Learns the repo, keeps its wiki, splits work into jobs, picks the model and reviews every result.</dd></div>
+        <div><dt>Capo<small>One coding run</small></dt><dd>A headless Claude Code session that does one job on its own git worktree and branch.</dd></div>
+        <div><dt>Vetting<small>No LLM</small></dt><dd>Your tests and linters, a secret scan and a scope check decide whether a job passed.</dd></div>
+        <div><dt>Lookout<small>No LLM</small></dt><dd>An independent watchdog that alerts you if the engine itself goes quiet.</dd></div>
+      </dl>
+    </section>
+
+    <section id="safety" aria-labelledby="safety-h">
+      <h2 id="safety-h">A rule in a prompt is a suggestion. Borgata's rules are code.</h2>
+      <p class="intro">Every guard below lives inside a tool or the engine, and is covered by tests that feed the agents deliberately invalid tool calls.</p>
+      <div class="split">
+        <div>
+          <h3>Agents decide</h3>
+          <ul>
+            <li>How to split a request into jobs</li>
+            <li>What each coding run is told to do</li>
+            <li>Whether a result is good enough to propose</li>
+            <li>When to stop and ask you a question</li>
+            <li>How to word your morning briefing</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Code enforces</h3>
+          <ul>
+            <li>No merges into your base branch, no deploys</li>
+            <li>Projects can't read each other's code or context</li>
+            <li>Budgets, model floors and retry caps</li>
+            <li>Whether an urgent alert fires at all</li>
+            <li>Secrets live only in the macOS Keychain</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="books-h">
+      <h2 id="books-h">The Books: one place to see the whole operation</h2>
+      <p class="intro">A local dashboard with a board per project, questions with one-click answers, and the cost of every run.</p>
+      <figure class="shot"><img src="images/board.png" alt="A project's kanban board in the Books" loading="lazy" width="1800" height="1125"></figure>
+      <div class="screens">
+        <figure><div class="shot"><img src="images/sitdowns.png" alt="Questions from the agent, with suggested answers" loading="lazy"></div><figcaption>When an agent is unsure, it asks instead of guessing.</figcaption></figure>
+        <figure><div class="shot"><img src="images/wiki.png" alt="A project wiki page written by the agent" loading="lazy"></div><figcaption>Each project gets a linked wiki the agent writes and keeps current.</figcaption></figure>
+        <figure><div class="shot"><img src="images/hit.png" alt="One run's model, tokens, cost and outcome" loading="lazy"></div><figcaption>Every run records its model, tokens, cost and pull request.</figcaption></figure>
+      </div>
+      <p class="note">Screenshots show demo projects.</p>
+    </section>
+
+    <section id="engineering" aria-labelledby="eng-h">
+      <h2 id="eng-h">Built in eleven weeks, with its own method</h2>
+      <p class="intro">Claude planned and reviewed every change. A local Qwen model wrote the UI work and small jobs on isolated worktrees. Nothing merged without review.</p>
+      <table class="figures">
+        <tr><th scope="row">836 tests</th><td>No real model calls. A fake <code>claude</code> binary, throwaway git repos, and a scripted model that emits invalid tool calls on purpose.</td></tr>
+        <tr><th scope="row">~25k lines</th><td>Typed Python, pyright clean. SQLite in WAL mode with append-only SQL migrations.</td></tr>
+        <tr><th scope="row">74 decisions</th><td>Each one recorded with why it was made and how to undo it.</td></tr>
+        <tr><th scope="row">3 architecture tests</th><td>The engine never imports an LLM library. The core never imports a concrete plugin. Only three modules may reach the voice assistant.</td></tr>
+        <tr><th scope="row">1 replay benchmark</th><td>Replays finished jobs from their parent commit across configurations, and scores vetting pass rate, convention match, interventions, time and spend.</td></tr>
+      </table>
+    </section>
+
+    <section aria-labelledby="research-h">
+      <div class="research">
+        <div>
+          <h2 id="research-h">Research: is a 3B-active MoE a better coding crew?</h2>
+          <p class="intro">Qwen4-35B-A3B scores about 20 points higher on agentic coding benchmarks than the dense Qwen3.8-27B that runs Borgata's local crew. It also uses about twice the tokens, and drops sharply on long-context reasoning. The note covers the architecture changes and the A/B plan before switching.</p>
+          <a class="btn quiet" href="https://github.com/AdityaHegde23/borgataai/blob/main/docs/research/qwen4-35b-a3b-vs-qwen3.8-27b.md">Read the research note</a>
+        </div>
+        <ul>
+          <li>Dense 27B to sparse MoE: 256 experts, about 3B active per token</li>
+          <li>Qwen Sparse Attention: each query attends to about 2K selected tokens</li>
+          <li>A 20B n-gram embedding table and a built-in speculative drafter</li>
+          <li>Why the AA index "52 vs 25" comparison is wrong</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>Borgata, by Aditya Hegde. MIT licensed.</span>
+    <a href="https://github.com/AdityaHegde23/borgataai">github.com/AdityaHegde23/borgataai</a>
+  </footer>
+</div>
+</body>
+</html>

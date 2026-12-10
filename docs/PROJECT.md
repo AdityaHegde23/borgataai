@@ -4,7 +4,7 @@
 > **Owner:** Don.
 > **This file is the source of truth** for architecture and decisions. `CLAUDE.md` holds the short working rules and points here. When a decision changes, update this file in the same change.
 >
-> **Examples are examples.** Anything that names a concrete stack (ADF, dacpac, Next.js, …), a git host, or a machine is illustrative. The core must stay generic; concrete stacks live in plugins (§5).
+> **Examples are examples.** Anything that names a concrete stack (dbt, Next.js, …), a git host, or a machine is illustrative. The core must stay generic; concrete stacks live in plugins (§5).
 
 ---
 
@@ -16,7 +16,7 @@ Agents do the work around the clock. Don gets a high-level picture of what's hap
 
 **Example rackets** (illustrative only):
 
-- A data-engineering repo (e.g. Azure Data Factory pipelines + a dacpac database project) where most new jobs resemble past work.
+- A data-engineering repo (e.g. dbt models + SQL schema migrations) where most new jobs resemble past work.
 - A small web app (e.g. a monitoring dashboard).
 - An agentic AI prototype that Don works on hands-on, with Borgata doing the grunt work.
 
@@ -181,7 +181,7 @@ The core (Underboss, Consigliere shell, Capo dispatcher, vetting runner, the Boo
 
 | Plugin kind | Interface | Responsibility | Built-ins (initial) |
 |---|---|---|---|
-| **Trade** | `Trade` | What kind of racket this is: default vetting steps, old-job sources, crew-floor rules, sit-down triggers, contract hints | `generic`, `python`, `web`; `adf_dacpac` as an **example** trade |
+| **Trade** | `Trade` | What kind of racket this is: default vetting steps, old-job sources, crew-floor rules, sit-down triggers, contract hints | `generic`, `python`, `web`; `data_pipelines` as an **example** trade |
 | **Crew** | `Crew` | A model backend for Capo hits: builds the explicit environment and `claude` args, reports cost | `local_ollama`, `claude` |
 | **Front** | `Front` | Git host: open PR, read PR state (merged/rejected + feedback) | `github`, `azure_devops` |
 | **Wire channel** | `WireChannel` | Deliver a message; report success/failure | `imessage`, `facetime`, `ntfy` |
@@ -290,13 +290,13 @@ Application-layer services only (if any). Containers reach Ollama at `http://hos
 A racket's fields are set when Don enlists it (§8.7). A racket *may* carry a manifest at `<racket_path>/.borgata/racket.yaml` with the same schema; if present, enlisting starts from it. Most rackets won't have one, so Borgata never needs to write into a racket repo.
 
 ```yaml
-# EXAMPLE: a data-engineering racket using the example adf_dacpac trade.
+# EXAMPLE: a data-engineering racket using the example data_pipelines trade.
 id: de-pipelines                 # slug, unique, immutable
 name: Data Engineering Pipelines
-trade: adf_dacpac                # plugin (§5): generic | python | web | adf_dacpac | ...
+trade: data_pipelines            # plugin (§5): generic | python | web | data_pipelines | ...
 front: azure_devops              # plugin (§5): github | azure_devops
 description: >
-  New pipelines and schema changes on an existing ADF + dacpac codebase.
+  New models and schema changes on an existing dbt + SQL migrations codebase.
 priority: P2                     # default; Don can override on the Books
 blessed: false                   # ignored: enlisted rackets are always unblessed
 crew: local                      # default Capo crew: local | claude 
@@ -315,13 +315,13 @@ git:
   branch_prefix: agent/          # keep neutral; visible to colleagues
 
 vetting:                         # added to the trade's defaults; all must pass (§11)
-  - name: dacpac_build
-    cmd: dotnet build src/Database/Database.sqlproj -c Release
-  - name: adf_validate
-    cmd: npm run build validate ./adf <factory-resource-id>
+  - name: dbt_build
+    cmd: dbt build --target ci
+  - name: sql_lint
+    cmd: sqlfluff lint models/
 
 capo_tools:                      # merged with config/capo/tools.toml defaults
-  allow: ["Bash(dotnet build *)", "Bash(npm run build *)"]
+  allow: ["Bash(dbt build *)", "Bash(sqlfluff lint *)"]
   deny: []
 
 limits:
@@ -809,7 +809,7 @@ Code computes the **crew floor** for every hit. The Consigliere may request a st
 | Claude crew failed twice | `blocked` + sit-down raised by code (D-015); P1 if job is critical. Don's answer restarts the count |
 | Bank closed (D-004) | Optional Claude requests run locally; Claude-floor jobs wait in the queue |
 
-**Example (adf_dacpac trade):** changes under shared-schema paths or ADF triggers set the floor to Claude *and* require a sit-down before PR.
+**Example (data_pipelines trade):** changes under shared-schema paths or pipeline schedules set the floor to Claude *and* require a sit-down before PR.
 
 Every crew decision is recorded on the hit (`crew`, `model`) and the job (`crew_used`), so the benchmark can measure how often escalation happens and whether it pays off.
 
@@ -828,7 +828,7 @@ A job passes vetting when every step for its racket passes on the Capo's turf. V
 - `generic`: whatever `vetting:` commands the manifest lists.
 - `python`: ruff, pyright, pytest.
 - `web`: lint, type check, unit tests, build, optional Playwright smoke test.
-- `adf_dacpac` (example): dacpac build of the SDK-style `.sqlproj`, ADF resource validation, optional schema compare against a dev target (associate-gated), convention check against old jobs.
+- `data_pipelines` (example): `dbt build` against a CI target, SQL lint, optional schema compare against a dev target (associate-gated), convention check against old jobs.
 - AI rackets: unit tests plus the racket's eval suite with a pass threshold.
 
 **From the manifest:** extra `vetting:` commands, appended.
@@ -963,7 +963,7 @@ borgata/
 │   ├── plugins/
 │   │   ├── protocols.py           # Trade, Crew, Front, WireChannel, VettingStep
 │   │   └── registry.py            # built-ins + entry points
-│   ├── trades/                    # generic.py, python.py, web.py, adf_dacpac.py (example)
+│   ├── trades/                    # generic.py, python.py, web.py, data_pipelines.py (example)
 │   ├── crews/                     # local_ollama.py, claude.py (explicit env builders)
 │   ├── fronts/                    # github.py, azure_devops.py
 │   ├── wire/                      # sender.py + channels: imessage.py, facetime.py, ntfy.py
